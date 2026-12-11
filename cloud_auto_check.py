@@ -37,6 +37,7 @@ from pathlib import Path
 
 import cloud_check_history
 import cloud_job_import
+import cloud_notify
 
 BKK = timezone(timedelta(hours=7))
 SERVICES = ('cloud-server', 'cloud-backup')
@@ -408,16 +409,18 @@ def write_ledger(db_path, service, day, rows, details, storage):
                 '', '', 'auto'))
 
 
-def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.environ, opener=None, out=sys.stdout):
+def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.environ, opener=None, out=sys.stdout,
+        notify_opener=None, smtp_factory=None):
     now = now or datetime.now(timezone.utc)
     max_age = float(config.get('max_age_hours', 26))
     day = (now.astimezone(BKK) - timedelta(days=1)).date().isoformat()
-    status_code = 0
+    status_code, results = 0, []
     for service in services:
         target = (config.get('targets') or {}).get(service)
         if not target:
             continue
         rows, details, error, unmatched = check_service(service, target, db_path, now, environ, opener, max_age)
+        results.append((service, rows, error))
         passed = sum(r[2] == 'pass' for r in rows)
         print(f'{service}: {passed}/{len(rows)} ผ่าน' + (f' — {error}' if error else ''), file=out)
         for serial, company, status, text in rows:
@@ -433,7 +436,25 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         cloud_check_history.save(service, rows, error, now.astimezone(BKK))
         if rows and not error:
             write_ledger(db_path, service, day, rows, details, target.get('storage_label') or service)
+    if not dry_run:
+        sent = cloud_notify.notify(config, day, results, environ, opener=notify_opener, smtp_factory=smtp_factory)
+        if sent:
+            print('ส่งแจ้งเตือนแล้ว: ' + ', '.join(sent), file=out)
     return status_code
+
+
+def test_notify(config, environ=os.environ, out=sys.stdout):
+    """Send a sample message to every configured channel (no storage is checked)."""
+    settings = config.get('notify') or {}
+    found = cloud_notify.channels(settings, environ)
+    if not found:
+        print('ยังไม่ได้ตั้งค่าช่องทางแจ้งเตือน (Discord webhook หรือ e-mail)', file=out)
+        return 1
+    day = (datetime.now(BKK) - timedelta(days=1)).date().isoformat()
+    sample = [('cloud-server', [('TEST-0001', 'ทดสอบการแจ้งเตือน', 'fail', 'ข้อความทดสอบจาก Cloud Check')], None)]
+    sent = cloud_notify.notify(config, day, sample, environ, force=True)
+    print('ส่งข้อความทดสอบแล้ว: ' + (', '.join(sent) or '-'), file=out)
+    return 0 if len(sent) == len(found) else 1
 
 
 def main(argv=None):
@@ -441,8 +462,11 @@ def main(argv=None):
     parser.add_argument('db', help='jobs.sqlite3 (with the customers master list)')
     parser.add_argument('--config', required=True, help='auto_check.json')
     parser.add_argument('--service', choices=SERVICES, action='append', help='only this service (repeatable)')
-    parser.add_argument('--dry-run', action='store_true', help='print results only; write nothing')
+    parser.add_argument('--dry-run', action='store_true', help='print results only; write nothing, notify nobody')
+    parser.add_argument('--test-notify', action='store_true', help='send a test message to Discord / e-mail and exit')
     args = parser.parse_args(argv)
+    if args.test_notify:
+        return test_notify(json.loads(Path(args.config).read_text(encoding='utf-8')))
     return run(load_config(args.config), args.db, tuple(args.service or SERVICES), args.dry_run)
 
 

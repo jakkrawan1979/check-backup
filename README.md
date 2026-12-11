@@ -66,6 +66,25 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
   marked "ข้อมูลไม่ครบ" with the error and no ledger rows are written.
 - Standard library only (S3 Signature V4 implemented in the file, verified against AWS's published examples).
 
+### Schedule and notifications (เวลาตรวจ / แจ้งเตือน)
+- **Schedule**: `setup-auto-check.sh` asks for the check time(s), default `06:15`; several are allowed
+  (`06:15,18:00`). They are stored in `auto_check.json` (`schedule`) and installed as a systemd user timer
+  (Asia/Bangkok, catches up after downtime). To change the time later, run `setup-auto-check.sh` again and press
+  Enter for everything except the time.
+- **Notifications** (`cloud_notify.py`): after each real run (never on `--dry-run`) a summary goes to
+  - **Discord**: a channel webhook (Channel settings → Integrations → Webhooks → Copy URL), stored as
+    `DISCORD_WEBHOOK_URL` in `auto-check.env`; mentions are disabled, long lists are split into several messages;
+  - **e-mail**: any SMTP server (e.g. Gmail `smtp.gmail.com`, port 587, starttls, with an app password);
+    password stored as `SMTP_PASSWORD` in `auto-check.env`.
+
+  `when`: `problems` (default: only when a customer fails or a service could not be checked) or `always`.
+  The message lists each failing customer (serial, name, reason), so send it only to private channels/inboxes.
+  A failed notification never changes the results. Test any time:
+
+```bash
+cd /home/deploy/cloud-check && sudo -u deploy bash -c 'set -a; . ./auto-check.env; set +a; python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3 --test-notify'
+```
+
 ### Keys (read-only)
 - **AWS**: an IAM user that can only list: `s3:ListAllMyBuckets` and `s3:ListBucket`, e.g.
   `{"Effect":"Allow","Action":["s3:ListAllMyBuckets","s3:ListBucket"],"Resource":"*"}` (no read of file contents).
@@ -121,7 +140,7 @@ check works, otherwise the two overwrite each other.
 - `cloud_customer_import.py` — import the customer master dumps into the `customers` table.
 - `cloud_job_import.py` — import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
 - `cloud_check_history.py` — automatic daily JSON history writer/reader (used by the Cron scripts).
-- `cloud_auto_check.py` — automatic check against AWS S3 / IDrive e2 (see above); `deploy/setup-auto-check.sh`, `deploy/auto_check.example.json`.
+- `cloud_auto_check.py` — automatic check against AWS S3 / IDrive e2 (see above); `cloud_notify.py` — Discord / e-mail notifications; `deploy/setup-auto-check.sh`, `deploy/auto_check.example.json`.
 - `cloud-check-web.service` — example user-level systemd unit.
 
 ## Run locally with demo data

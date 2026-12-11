@@ -19,6 +19,7 @@
 #   APP_DIR     folder the app runs from    (default: $HOME/cloud-check, else /home/deploy/cloud-check)
 #   SERVICE     systemd unit name           (default: cloud-check-web)
 #   BRANCH      git branch to install       (default: claude/sweet-maxwell-ut8jh4)
+#   REF         exact commit id to install instead of the branch head (avoids any download cache)
 #   PORT        port the app listens on     (default: 9187)
 #   SOURCE_DIR  install from this local folder instead of downloading from GitHub
 #   NO_RESTART  set to 1 to only copy files (no restart / health check)
@@ -33,7 +34,7 @@ SERVICE=${SERVICE:-cloud-check-web}
 BRANCH=${BRANCH:-claude/sweet-maxwell-ut8jh4}
 PORT=${PORT:-9187}
 REPO=jakkrawan1979/check-backup
-FILES=(cloud_check_web.py cloud_check_style.py cloud_check_ui.py cloud_job_web.py cloud_job_import.py cloud_customer_import.py cloud_stats.py cloud_check_history.py cloud_auto_check.py)
+FILES=(cloud_check_web.py cloud_check_style.py cloud_check_ui.py cloud_job_web.py cloud_job_import.py cloud_customer_import.py cloud_stats.py cloud_check_history.py cloud_auto_check.py cloud_notify.py)
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
@@ -113,8 +114,8 @@ if [ -n "${SOURCE_DIR:-}" ]; then
   say "Using local source $SOURCE_DIR"
   SRC=$SOURCE_DIR
 else
-  say "Downloading $REPO ($BRANCH)"
-  url="https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH"
+  say "Downloading $REPO (${REF:-$BRANCH})"
+  url="https://codeload.github.com/$REPO/tar.gz/${REF:-refs/heads/$BRANCH}"
   if command -v curl >/dev/null; then curl -fsSL "$url" -o "$WORK/src.tgz"
   else wget -qO "$WORK/src.tgz" "$url"; fi
   mkdir "$WORK/src" && tar -xzf "$WORK/src.tgz" -C "$WORK/src" --strip-components=1

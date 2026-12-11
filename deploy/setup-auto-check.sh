@@ -12,10 +12,12 @@
 #      only to $APP_DIR/auto-check.env (mode 600). For a non-interactive install, export the variables
 #      AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, IDRIVE_E2_ACCESS_KEY_ID,
 #      IDRIVE_E2_SECRET_ACCESS_KEY, IDRIVE_E2_SESSION_TOKEN before running, with ASK=0.
-#   3. Installs a systemd user timer for the folder's owner that runs the check daily at
-#      $AT Asia/Bangkok (and catches up after downtime), plus `loginctl enable-linger` so it runs
-#      without anyone logged in.
-#   4. If keys are filled in, runs one dry run (prints results, writes nothing).
+#   3. Asks for the check time(s) (default 06:15; several allowed, e.g. 06:15,18:00) and the notifications:
+#      Discord webhook and/or e-mail (SMTP), sent on problems only or on every run. Installs a systemd user
+#      timer for the folder's owner at those times Asia/Bangkok (catches up after downtime), plus
+#      `loginctl enable-linger` so it runs without anyone logged in. Run this script again to change them.
+#   4. If keys are filled in, runs one dry run (prints results, writes nothing, notifies nobody).
+#   5. Offers to send a test message to the notification channels.
 #
 # Settings: ASK (0 = no questions), APP_DIR (default $HOME/cloud-check, else /home/deploy/cloud-check), AT (default 06:15),
 #           BRANCH (where to fetch the example config from, if not next to this script).
@@ -74,54 +76,93 @@ python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); c["targets"]["cloud
   || die "$CONFIG is not valid (JSON error or missing targets). Fix it, or delete it and run this script again to recreate it."
 if [ "$IS_ROOT" = 1 ]; then chown "$OWNER:$GROUP" "$CONFIG"; fi
 
-# 2. ask for region/endpoint, Access Key and Token of AWS and IDrive e2 (Enter keeps the current value)
+# 2. ask for region/endpoint, keys, schedule and notifications (Enter keeps the current value)
 ENV_FILE=$APP_DIR/auto-check.env
 KEYS=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
-      IDRIVE_E2_ACCESS_KEY_ID IDRIVE_E2_SECRET_ACCESS_KEY IDRIVE_E2_SESSION_TOKEN)
+      IDRIVE_E2_ACCESS_KEY_ID IDRIVE_E2_SECRET_ACCESS_KEY IDRIVE_E2_SESSION_TOKEN
+      DISCORD_WEBHOOK_URL SMTP_USER SMTP_PASSWORD)
 declare -A VAL
 for k in "${KEYS[@]}"; do
-  VAL[$k]=$( [ -f "$ENV_FILE" ] && sed -n "s/^$k=//p" "$ENV_FILE" | tail -1 || true)
+  VAL[$k]=$( [ -f "$ENV_FILE" ] && sed -n "s/^$k=//p" "$ENV_FILE" | tail -1 | sed "s/^'\(.*\)'\$/\1/" || true)
   if [ "${ASK:-1}" = 0 ] && [ -n "${!k:-}" ]; then VAL[$k]=${!k}; fi   # ASK=0: take exported variables
 done
-cfg() { python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["targets"][sys.argv[2]]; print(t.get(sys.argv[3], ""))' "$CONFIG" "$1" "$2"; }
+# jget a.b.c [default]: read a value from auto_check.json (lists are joined with ",")
+jget() { python3 -c 'import json,sys
+v = json.load(open(sys.argv[1]))
+for k in sys.argv[2].split("."):
+    v = v.get(k, {}) if isinstance(v, dict) else {}
+print(",".join(map(str, v)) if isinstance(v, list) else (v if v not in ({}, None, "") else sys.argv[3]))' "$CONFIG" "$1" "${2:-}"; }
 mask() { local v=$1; if [ -z "$v" ]; then echo "ยังไม่มี"; elif [ ${#v} -le 8 ]; then echo "****"; else echo "${v:0:4}****${v: -4}"; fi; }
-ok_key() { [[ $1 =~ ^[A-Za-z0-9/+=._-]+$ ]]; }
+valid() {          # valid TYPE VALUE
+  case $1 in
+    key) [[ $2 =~ ^[A-Za-z0-9/+=._-]+$ ]] ;;
+    url) [[ $2 =~ ^https://(discord\.com|discordapp\.com|ptb\.discord\.com|canary\.discord\.com)/api/webhooks/[A-Za-z0-9/_-]+$ ]] ;;
+    pw) [[ $2 != *"'"* && $2 != *$'\n'* ]] ;;
+    times) [[ $2 =~ ^([01][0-9]|2[0-3]):[0-5][0-9](,([01][0-9]|2[0-3]):[0-5][0-9])*$ ]] ;;
+    when) [[ $2 = problems || $2 = always ]] ;;
+    sec) [[ $2 = starttls || $2 = ssl || $2 = none ]] ;;
+    port) [[ $2 =~ ^[0-9]{1,5}$ ]] ;;
+    *) [[ $2 != *$'\n'* ]] ;;
+  esac
+}
 TTY=0; if [ "${ASK:-1}" = 1 ] && { exec 3</dev/tty; } 2>/dev/null; then TTY=1; fi
-ask() {            # ask VAR "label" current [secret]
-  local __var=$1 label=$2 cur=$3 secret=${4:-} ans shown
+ask() {            # ask VAR "label" current [type] [secret]
+  local __var=$1 label=$2 cur=$3 type=${4:-text} secret=${5:-} ans shown
   if [ "$TTY" = 0 ]; then printf -v "$__var" '%s' "$cur"; return; fi
   if [ -n "$secret" ]; then shown=$(mask "$cur"); else shown=${cur:-ยังไม่มี}; fi
   while :; do
     if [ -n "$secret" ]; then read -r -s -u 3 -p "  $label [$shown]: " ans; echo; else read -r -u 3 -p "  $label [$shown]: " ans; fi
     [ -z "$ans" ] && ans=$cur
     [ "$ans" = "-" ] && ans=
-    if [ -n "$secret" ] && [ -n "$ans" ] && ! ok_key "$ans"; then echo "    มีตัวอักษรที่ไม่ใช่คีย์ ลองใหม่"; continue; fi
+    case $type in text|pw) ;; *) ans=${ans// /} ;; esac   # keys, times, URLs never contain spaces
+    if [ -n "$ans" ] && ! valid "$type" "$ans"; then echo "    รูปแบบไม่ถูกต้อง ลองใหม่"; continue; fi
     printf -v "$__var" '%s' "$ans"; return
   done
 }
 
 if [ "$TTY" = 1 ]; then
-  say "ตั้งค่าการเชื่อมต่อ (กด Enter = ใช้ค่าเดิม, พิมพ์ - = ล้างค่า, คีย์ลับจะไม่แสดงขณะพิมพ์)"
+  say "ตั้งค่า (กด Enter = ใช้ค่าเดิม, พิมพ์ - = ล้างค่า, คีย์ลับจะไม่แสดงขณะพิมพ์)"
 fi
 [ "$TTY" = 1 ] && echo && echo "--- AWS S3 (Cloud-Server) ---"
-ask S_REGION "Region" "$(cfg cloud-server region)"
-ask K1 "AWS Access Key ID" "${VAL[AWS_ACCESS_KEY_ID]}" s
-ask K2 "AWS Secret Access Key" "${VAL[AWS_SECRET_ACCESS_KEY]}" s
-ask K3 "AWS Session Token (ถ้าไม่มีกด Enter)" "${VAL[AWS_SESSION_TOKEN]}" s
+ask S_REGION "Region" "$(jget targets.cloud-server.region)"
+ask K1 "AWS Access Key ID" "${VAL[AWS_ACCESS_KEY_ID]}" key s
+ask K2 "AWS Secret Access Key" "${VAL[AWS_SECRET_ACCESS_KEY]}" key s
+ask K3 "AWS Session Token (ถ้าไม่มีกด Enter)" "${VAL[AWS_SESSION_TOKEN]}" key s
 [ "$TTY" = 1 ] && echo && echo "--- IDrive e2 (Cloud-Backup) ---"
-ask B_ENDPOINT "IDrive e2 endpoint (เช่น https://xxxx.idrivee2-12.com)" "$(cfg cloud-backup endpoint | sed 's/.*CHANGE-ME.*//')"
-ask B_REGION "Region" "$(cfg cloud-backup region)"
-ask K4 "IDrive e2 Access Key ID" "${VAL[IDRIVE_E2_ACCESS_KEY_ID]}" s
-ask K5 "IDrive e2 Secret Access Key" "${VAL[IDRIVE_E2_SECRET_ACCESS_KEY]}" s
-ask K6 "IDrive e2 Token (ถ้าไม่มีกด Enter)" "${VAL[IDRIVE_E2_SESSION_TOKEN]}" s
+ask B_ENDPOINT "IDrive e2 endpoint (เช่น https://xxxx.idrivee2-12.com)" "$(jget targets.cloud-backup.endpoint | sed 's/.*CHANGE-ME.*//')"
+ask B_REGION "Region" "$(jget targets.cloud-backup.region)"
+ask K4 "IDrive e2 Access Key ID" "${VAL[IDRIVE_E2_ACCESS_KEY_ID]}" key s
+ask K5 "IDrive e2 Secret Access Key" "${VAL[IDRIVE_E2_SECRET_ACCESS_KEY]}" key s
+ask K6 "IDrive e2 Token (ถ้าไม่มีกด Enter)" "${VAL[IDRIVE_E2_SESSION_TOKEN]}" key s
+[ "$TTY" = 1 ] && echo && echo "--- เวลาตรวจ ---"
+ask SCHEDULE "เวลาตรวจทุกวัน (HH:MM, หลายเวลาคั่นด้วย , เช่น 06:15,18:00)" "$(jget schedule "${SCHEDULE:-$AT}")" times
+[ -n "$SCHEDULE" ] || SCHEDULE=$AT
+[ "$TTY" = 1 ] && echo && echo "--- แจ้งเตือน (เว้นว่าง = ไม่ใช้ช่องทางนั้น) ---"
+ask WHEN "แจ้งเมื่อไร: problems = มีรายการไม่ผ่าน/ตรวจไม่ครบ, always = ทุกครั้ง" "$(jget notify.when problems)" when
+ask N_HOOK "Discord webhook URL" "${VAL[DISCORD_WEBHOOK_URL]}" url s
+ask M_HOST "SMTP server สำหรับอีเมล (เช่น smtp.gmail.com)" "$(jget notify.email.host)"
+if [ -n "$M_HOST" ]; then
+  ask M_PORT "SMTP port" "$(jget notify.email.port 587)" port
+  ask M_SEC "การเข้ารหัส: starttls (port 587), ssl (port 465), none" "$(jget notify.email.security starttls)" sec
+  ask M_USER "SMTP user (มักเป็นอีเมลผู้ส่ง)" "${VAL[SMTP_USER]}" pw
+  ask M_PASS "SMTP password / app password" "${VAL[SMTP_PASSWORD]}" pw s
+  ask M_FROM "อีเมลผู้ส่ง (From)" "$(jget notify.email.from "$M_USER")"
+  ask M_TO "ส่งถึง (คั่นหลายอีเมลด้วย ,)" "$(jget notify.email.to)"
+else
+  M_PORT=; M_SEC=; M_USER=${VAL[SMTP_USER]}; M_PASS=${VAL[SMTP_PASSWORD]}; M_FROM=; M_TO=
+fi
 [ "$TTY" = 1 ] && exec 3<&-
-for v in "$K1" "$K2" "$K3" "$K4" "$K5" "$K6"; do [ -z "$v" ] || ok_key "$v" || die "a key contains characters that are not allowed"; done
+for v in "$K1" "$K2" "$K3" "$K4" "$K5" "$K6"; do [ -z "$v" ] || valid key "$v" || die "a key contains characters that are not allowed"; done
+[ -z "$N_HOOK" ] || valid url "$N_HOOK" || die "DISCORD_WEBHOOK_URL is not a Discord webhook URL"
+valid pw "$M_USER" && valid pw "$M_PASS" || die "SMTP user/password must not contain a single quote"
 
 # Non-secret settings into auto_check.json (values passed on stdin, not on the command line)
-printf '%s\n' "$S_REGION" "$B_ENDPOINT" "$B_REGION" | as_owner python3 -c '
-import json, sys
+printf '%s\n' "$S_REGION" "$B_ENDPOINT" "$B_REGION" "$SCHEDULE" "${WHEN:-problems}" "$M_HOST" "$M_PORT" "$M_SEC" "$M_FROM" "$M_TO" \
+  | as_owner python3 -c '
+import json, os, sys
 path = sys.argv[1]
-s_region, b_endpoint, b_region = [l.rstrip("\n") for l in sys.stdin.readlines()[:3]]
+(s_region, b_endpoint, b_region, schedule, when,
+ m_host, m_port, m_sec, m_from, m_to) = [l.rstrip("\n") for l in sys.stdin.readlines()[:10]]
 c = json.load(open(path))
 s, b = c["targets"]["cloud-server"], c["targets"]["cloud-backup"]
 for t, k, v in ((s, "region", s_region), (b, "endpoint", b_endpoint), (b, "region", b_region)):
@@ -135,17 +176,29 @@ if s_region and "amazonaws.com" in s.get("endpoint", ""):
     s["endpoint"] = f"https://s3.{s_region}.amazonaws.com"
 for t, n in ((s, "AWS_SESSION_TOKEN"), (b, "IDRIVE_E2_SESSION_TOKEN")):
     t.setdefault("session_token_env", n)
+c["schedule"] = schedule.split(",")
+n = c.setdefault("notify", {})
+n["when"] = when
+n["discord"] = {"webhook_env": "DISCORD_WEBHOOK_URL"}
+if m_host:
+    n["email"] = {"host": m_host, "port": int(m_port or 587), "security": m_sec or "starttls", "from": m_from,
+                  "to": [a.strip() for a in m_to.split(",") if a.strip()],
+                  "user_env": "SMTP_USER", "password_env": "SMTP_PASSWORD"}
+else:
+    n.pop("email", None)
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
     json.dump(c, f, ensure_ascii=False, indent=2); f.write("\n")
-import os; os.replace(tmp, path)
+os.replace(tmp, path)
 ' "$CONFIG"
 
-# Keys into auto-check.env (mode 600); printf is a shell builtin, so keys never appear in `ps`
+# Secrets into auto-check.env (mode 600), single-quoted so both systemd and sh read them literally;
+# printf is a shell builtin, so nothing appears in `ps`
 {
   echo "# Keys for the automatic backup check (written by setup-auto-check.sh). Keep private (mode 600)."
-  printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nAWS_SESSION_TOKEN=%s\n' "$K1" "$K2" "$K3"
-  printf 'IDRIVE_E2_ACCESS_KEY_ID=%s\nIDRIVE_E2_SECRET_ACCESS_KEY=%s\nIDRIVE_E2_SESSION_TOKEN=%s\n' "$K4" "$K5" "$K6"
+  printf "AWS_ACCESS_KEY_ID='%s'\nAWS_SECRET_ACCESS_KEY='%s'\nAWS_SESSION_TOKEN='%s'\n" "$K1" "$K2" "$K3"
+  printf "IDRIVE_E2_ACCESS_KEY_ID='%s'\nIDRIVE_E2_SECRET_ACCESS_KEY='%s'\nIDRIVE_E2_SESSION_TOKEN='%s'\n" "$K4" "$K5" "$K6"
+  printf "DISCORD_WEBHOOK_URL='%s'\nSMTP_USER='%s'\nSMTP_PASSWORD='%s'\n" "$N_HOOK" "$M_USER" "$M_PASS"
 } | as_owner sh -c "umask 077; cat > '$ENV_FILE.tmp' && mv '$ENV_FILE.tmp' '$ENV_FILE'"
 chmod 600 "$ENV_FILE"
 say "Saved settings to $CONFIG and keys to $ENV_FILE (mode 600)"
@@ -168,10 +221,10 @@ SuccessExitStatus=1
 EOF
 as_owner sh -c "cat > '$UNIT_DIR/$UNIT.timer'" <<EOF
 [Unit]
-Description=Run the Cloud Check automatic backup check daily
+Description=Run the Cloud Check automatic backup check ($SCHEDULE Asia/Bangkok)
 
 [Timer]
-OnCalendar=*-*-* $AT:00 Asia/Bangkok
+$(for t in ${SCHEDULE//,/ }; do echo "OnCalendar=*-*-* $t:00 Asia/Bangkok"; done)
 Persistent=true
 RandomizedDelaySec=120
 
@@ -191,6 +244,19 @@ if grep -Eq '^(AWS_SECRET_ACCESS_KEY|IDRIVE_E2_SECRET_ACCESS_KEY)=.+' "$ENV_FILE
     CLOUD_CHECK_DATA_DIR='$DATA_DIR' python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3 --dry-run" || true
 else
   say "Keys are still empty. Run this script again to enter them: bash setup-auto-check.sh"
+fi
+
+# 5. test message when a notification channel is set
+if [ -n "$N_HOOK" ] || [ -n "$M_HOST" ]; then
+  SEND=y
+  if [ "$TTY" = 1 ] && { exec 3</dev/tty; } 2>/dev/null; then
+    read -r -u 3 -p "  ส่งข้อความทดสอบไปยังช่องทางแจ้งเตือนตอนนี้เลยไหม? [Y/n]: " SEND || true; exec 3<&-
+  elif [ "${ASK:-1}" = 0 ]; then SEND=n; fi
+  if [[ ${SEND:-y} =~ ^[Yy]?$ ]]; then
+    say "Test notification:"
+    as_owner sh -c "cd '$APP_DIR' && set -a && . '$ENV_FILE' && set +a && \
+      python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3 --test-notify" || true
+  fi
 fi
 echo
 echo "Run a real check now:   systemctl --user start $UNIT   (as $OWNER)"

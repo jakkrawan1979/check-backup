@@ -184,6 +184,35 @@ class AutoCheckTest(unittest.TestCase):
         self.assertIn('bucket ที่ไม่ตรงกับลูกค้าใด (2): unrelated-1, logs-123456789', out)
         self.assertIn('✗ 12-3462', out)
 
+    def test_run_notifies_unless_dry_run(self):
+        sent = []
+
+        class Opener:
+            def __call__(self, request, timeout=None):
+                sent.append(json.loads(request.data)['content'])
+
+                class R:
+                    def read(self):
+                        return b''
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *a):
+                        return False
+                return R()
+        self.config['notify'] = {'discord': {'webhook_env': 'HOOK'}}
+        env = dict(self.env, HOOK='https://discord.com/api/webhooks/1/x')
+        out = io.StringIO()
+        cac.run(self.config, self.db, ('cloud-backup',), dry_run=True, now=NOW, environ=env, out=out,
+                notify_opener=Opener())
+        self.assertEqual(sent, [])
+        cac.run(self.config, self.db, ('cloud-backup',), now=NOW, environ=env, out=out, notify_opener=Opener())
+        self.assertEqual(len(sent), 1)
+        self.assertIn('Cloud-Backup: ผ่าน 5/8', sent[0])
+        self.assertIn('12-3462', sent[0])
+        self.assertIn('ส่งแจ้งเตือนแล้ว: discord', out.getvalue())
+
     def test_serial_pattern(self):
         pat = cac.serial_pattern('12-3456')
         for name in ('12-3456', 'bk-12-3456-daily', 'cloud123456', 'x.12.3456', '12-3456backup'):

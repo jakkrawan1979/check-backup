@@ -22,5 +22,15 @@
       "buckets": {}
     }
   },
-  "_buckets_help": "Buckets are found automatically by serial in the bucket or top-level folder name. Map exceptions in targets.<service>.buckets, e.g. {\"12-3456\": \"bucket-name\"} or {\"12-3456\": \"bucket-name/folder/\"}."
+  "_buckets_help": "Buckets are found automatically by serial in the bucket or top-level folder name. Map exceptions in targets.<service>.buckets, e.g. {\"12-3456\": \"bucket-name\"} or {\"12-3456\": \"bucket-name/folder/\"}.",
+  "schedule": [
+    "06:15"
+  ],
+  "notify": {
+    "when": "problems",
+    "discord": {
+      "webhook_env": "DISCORD_WEBHOOK_URL"
+    }
+  },
+  "_notify_help": "Discord: put the webhook URL in auto-check.env as DISCORD_WEBHOOK_URL. E-mail: add \"email\": {\"host\",\"port\",\"security\",\"from\",\"to\":[...],\"user_env\":\"SMTP_USER\",\"password_env\":\"SMTP_PASSWORD\"}. setup-auto-check.sh asks for all of this."
 }

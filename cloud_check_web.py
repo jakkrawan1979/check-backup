@@ -258,11 +258,11 @@ def _print_dialog():
 <button type="submit" class="btn btn-primary" value="print">{ICON['print']} พิมพ์</button></div></form></dialog>'''
 
 
-FOOTER = f'''<footer class="site"><div class="wrap">
-<div><h2>ALL IN ONE SOFTWARE CO., LTD.</h2><p>152/300 Chaloem Phra Kiat Rama IX Road, Prawet, Bangkok 10250, Thailand</p></div>
-<div><h2>ติดต่อเรา</h2><ul><li>{ICON['phone']} 02 185 6050 · แฟกซ์ 02 185 6059</li>
-<li>{ICON['globe']} <a href="https://www.allinonesoft.com" rel="noopener noreferrer">www.allinonesoft.com</a></li></ul></div>
-<p class="copy">© ALL IN ONE SOFTWARE CO., LTD. · ระบบภายใน ห้ามเผยแพร่ข้อมูลลูกค้า</p></div></footer>'''
+FOOTER = '''<footer class="site"><div class="wrap">
+<p class="brand">© ALL IN ONE SOFTWARE CO., LTD.</p>
+<p>152/300 Chaloem Phra Kiat Rama IX Road, Prawet, Bangkok 10250, Thailand</p>
+<p>Tel: <a href="tel:+6621856050">+66 02 185 6050</a> <span aria-hidden="true">|</span> Fax: +66 02 185 6059 <span aria-hidden="true">|</span> Website: <a href="https://www.allinonesoft.com" rel="noopener noreferrer">https://www.allinonesoft.com</a></p>
+</div></footer>'''
 
 
 def page(title, body, nonce=''):

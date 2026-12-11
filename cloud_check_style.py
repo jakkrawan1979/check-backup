@@ -209,13 +209,11 @@ dialog dd{margin:0;font-weight:600;overflow-wrap:anywhere}
 
 /* 10 Footer */
 footer.site{background:var(--navy);color:#c5d0dd;margin-top:24px}
-footer.site .wrap{display:grid;grid-template-columns:1.3fr 1fr;gap:28px;padding-top:34px;padding-bottom:34px}
-footer.site h2{color:#fff;font-size:1.1rem;font-weight:800;margin-bottom:8px}
-footer.site p{font-size:.9rem;line-height:1.8}
-footer.site ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.92rem}
-footer.site li{display:flex;align-items:center;gap:8px}
-footer.site a{color:#fff}
-footer.site .copy{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.12);padding-top:16px;font-size:.82rem;color:#91a1b4}
+footer.site .wrap{padding-top:26px;padding-bottom:28px;text-align:center}
+footer.site p{font-size:.88rem;line-height:1.9;margin:0}
+footer.site .brand{color:#fff;font-weight:700;font-size:.95rem}
+footer.site a{color:#fff;text-decoration-color:rgba(255,255,255,.4);overflow-wrap:anywhere}
+footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
 
 /* Trend charts (small multiples, one per service) */
 .chart-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px}
@@ -289,7 +287,6 @@ footer.site .copy{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.12);pa
   .navbar .btn{padding:6px 12px;min-height:38px}
   .entry form{grid-template-columns:1fr}
   .entry .wide{grid-column:auto}
-  footer.site .wrap{grid-template-columns:1fr}
   .dropdown-menu{left:auto;right:-60px}
 }
 .print-head{display:none}
