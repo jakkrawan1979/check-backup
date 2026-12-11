@@ -4,6 +4,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import date
 from pathlib import Path
 
@@ -32,7 +33,7 @@ class StatsTest(unittest.TestCase):
         cloud_job_web.DB, cloud_stats.DATA_DIR = cls.saved
 
     def sql(self, query, *args):
-        with sqlite3.connect(self.dir / 'jobs.sqlite3') as db:
+        with closing(sqlite3.connect(self.dir / "jobs.sqlite3")) as db:
             return db.execute(query, args).fetchone()
 
     def test_bucket_shapes_and_thai_labels(self):
@@ -63,6 +64,26 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(auto['day']['series']['cloud-server'][-1], [doc['passed'], doc['failed']])
         self.assertEqual(auto['day']['series']['cloud-server'][0], [0, 0])  # 30 days back: no file
         self.assertEqual(auto['year']['keys'], ['2026'])
+
+    def test_calendar_is_whole_weeks_ending_today(self):
+        cal = self.data['ledger']['calendar']
+        first = date.fromisoformat(cal['keys'][0])
+        self.assertEqual(first.weekday(), 0)  # starts on a Monday
+        self.assertEqual(cal['keys'][-1], '2026-12-10')
+        self.assertEqual(len(cal['keys']), 52 * 7 + DAY.weekday() + 1)
+        self.assertEqual(cal['series']['cloud-server'][-1], self.data['ledger']['day']['series']['cloud-server'][-1])
+
+    def test_top_failing_customers_match_database(self):
+        top = self.data['ledger']['top']['month']['cloud-backup']
+        self.assertLessEqual(len(top), cloud_stats.TOP)
+        fails = [r[2] for r in top]
+        self.assertEqual(fails, sorted(fails, reverse=True))
+        serial, _name, failed, total = top[0]
+        expect = self.sql("SELECT sum(status<>'ผ่าน'), count(*) FROM job_entries WHERE service='cloud-backup' "
+                          "AND serial=? AND entry_date BETWEEN '2026-01-01' AND '2026-12-10'", serial)
+        self.assertEqual([failed, total], list(expect))
+        auto_top = self.data['auto']['top']['day']['cloud-server']
+        self.assertTrue(all(r[2] > 0 and r[3] >= r[2] for r in auto_top))
 
     def test_missing_database_gives_empty_series(self):
         saved = cloud_job_web.DB

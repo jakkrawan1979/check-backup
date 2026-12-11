@@ -205,18 +205,20 @@ def _charts(day):
     cards = ''.join(f'''<article class="chart-card" data-service="{service}">
 <div class="chart-head"><div><h3>{label}</h3><p class="chart-sub" data-totals>&nbsp;</p></div>
 <p class="chart-stat"><b data-rate>–</b><span>ผ่านในช่วงนี้</span></p></div>
-<div class="chart-legend" aria-hidden="true"><span><i class="sw pass"></i>ผ่าน</span><span><i class="sw fail"></i>ไม่ผ่าน</span></div>
+<div class="chart-legend" data-legend aria-hidden="true"></div>
 <div class="chart-plot" data-plot role="group" aria-label="กราฟผ่านและไม่ผ่านของ {label}"></div>
 <button type="button" class="btn btn-quiet btn-sm" data-table-toggle aria-expanded="false">ดูเป็นตาราง</button>
 <div class="tablewrap chart-table" data-table hidden></div></article>''' for service, label in SERVICES)
     return f'''<section id="charts" class="panel">
-<div class="chart-filters"><div class="pills" role="group" aria-label="ช่วงเวลา" data-chart-period>
+<div class="chart-filters"><div class="pills" role="group" aria-label="มุมมอง" data-chart-view>
+<button type="button" data-value="count" aria-pressed="true">จำนวน</button><button type="button" data-value="rate" aria-pressed="false">อัตราผ่าน %</button><button type="button" data-value="calendar" aria-pressed="false">ปฏิทิน</button><button type="button" data-value="top" aria-pressed="false">ไม่ผ่านบ่อย</button></div>
+<div class="pills" role="group" aria-label="ช่วงเวลา" data-chart-period>
 <button type="button" data-value="day" aria-pressed="true">รายวัน</button><button type="button" data-value="month" aria-pressed="false">รายเดือน</button><button type="button" data-value="year" aria-pressed="false">รายปี</button></div>
 <div class="pills" role="group" aria-label="แหล่งข้อมูล" data-chart-source>
 <button type="button" data-value="ledger" aria-pressed="true">รายการบันทึก</button><button type="button" data-value="auto" aria-pressed="false">ผลตรวจอัตโนมัติ</button></div>
 <span class="count" data-chart-range></span></div>
 <div class="chart-grid">{cards}</div>
-<p class="count chart-note">นับจำนวนรายการผ่าน/ไม่ผ่านในแต่ละช่วง สิ้นสุดที่วันที่เลือกด้านบน · ชี้หรือกด Tab ที่แท่งเพื่อดูตัวเลข</p>
+<p class="count chart-note" data-chart-note>ทุกช่วงสิ้นสุดที่วันที่เลือกด้านบน</p>
 <script type="application/json" id="chart-data">{data}</script></section>'''
 
 
@@ -255,7 +257,7 @@ def render(day, query='', nonce=''):
 {_head('ภาพรวมรายบริการ', 'ผลตรวจไฟล์สำรองของวันนี้ ตรวจโดย Cron ในเช้าวันถัดไป (เวลาไทย)')}
 <div class="cards">{"".join(_card(s, l, item) for (s, l), item in results)}</div>
 {_head('ต้องตามต่อ')}{_attention(results, unchecked)}
-{_head('กราฟ วัน เดือน ปี', 'แนวโน้มจำนวนผ่านและไม่ผ่าน เลือกช่วงเวลาและแหล่งข้อมูลได้')}{_charts(day)}
+{_head('กราฟ วัน เดือน ปี', 'เลือกมุมมอง ช่วงเวลา และแหล่งข้อมูลได้ ทุกช่วงสิ้นสุดที่วันที่เลือกด้านบน')}{_charts(day)}
 {_head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron')}{_auto_tables(results, query)}
 {_head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก')}{cloud_job_web.customers_section(iso, statuses, master)}
 {_head('สรุปรายการบันทึก')}{cloud_job_web.render(iso, query, master).replace('<section id="manual"', _head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') + '<section id="manual"', 1)}

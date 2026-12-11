@@ -124,7 +124,8 @@ _JS = r'''
     $('#entry-accept').addEventListener('click', () => { dialog.close(); form.submit(); });
   }
 
-  /* Trend charts: stacked pass/fail columns, small multiples per service, hover/focus tooltip, table view */
+  /* Charts: four views (counts, pass rate, calendar, top failing customers), small multiples per service,
+     hover/keyboard tooltips, and a table view under each chart. Labels come from data: textContent only. */
   const chartRoot = $('#charts');
   let chartData = null;
   try { chartData = JSON.parse(($('#chart-data') || {}).textContent || 'null'); } catch (e) { chartData = null; }
@@ -140,7 +141,17 @@ _JS = r'''
     const fmt = n => n.toLocaleString('th-TH');
     const pct = (p, t) => Math.round(p * 100 / t) + '%';
     const grand = src => Object.values(chartData[src].year.series).flat().reduce((a, [p, f]) => a + p + f, 0);
-    const state = {period: 'day', source: grand('ledger') > 0 || grand('auto') === 0 ? 'ledger' : 'auto'};
+    const state = {view: 'count', period: 'day', source: grand('ledger') > 0 || grand('auto') === 0 ? 'ledger' : 'auto'};
+    const HEAT = ['#ec9d94', '#de7166', '#c4443c', '#932622'];   /* validated one-hue ordinal ramp */
+    const HEAT_BINS = [[0.05, '≤ 5%'], [0.10, '≤ 10%'], [0.20, '≤ 20%'], [Infinity, '> 20%']];
+    const ZERO = '#dfe6ec', NODATA = '#f3f5f7', RATE = '#0e6b5e';
+    const VIEW_NOTE = {
+      count: 'จำนวนรายการผ่านและไม่ผ่านในแต่ละช่วง',
+      rate: 'อัตราผ่าน (%) ในแต่ละช่วง — ช่วงที่ไม่มีข้อมูลเส้นจะขาด แกนตั้งไม่ได้เริ่มที่ 0',
+      calendar: 'หนึ่งช่องคือหนึ่งวัน ย้อนหลัง 53 สัปดาห์ สียิ่งเข้มยิ่งมีสัดส่วนไม่ผ่านสูง',
+      top: 'ลูกค้าที่มีรายการไม่ผ่านมากที่สุด 10 อันดับในช่วงที่เลือก',
+    };
+
     /* smallest 1/2/5 x 10^k step that covers the max in 3-5 ticks (whole numbers only) */
     const niceAxis = v => {
       v = Math.max(v, 1);
@@ -155,101 +166,262 @@ _JS = r'''
       const r = Math.min(4, h, w / 2);
       return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
     };
+    const heatColor = (p, f) => {
+      if (!p && !f) return NODATA;
+      if (!f) return ZERO;
+      const rate = f / (p + f);
+      return HEAT[HEAT_BINS.findIndex(([limit]) => rate <= limit)];
+    };
 
-    const buildTable = (card, d, series) => {
-      const wrap = $('[data-table]', card);
-      const t = document.createElement('table');
-      const head = t.createTHead().insertRow();
-      ['ช่วง', 'ผ่าน', 'ไม่ผ่าน', 'รวม', '% ผ่าน'].forEach(h => { const th = document.createElement('th'); th.textContent = h; head.appendChild(th); });
-      const tb = t.createTBody();
-      for (let i = series.length - 1; i >= 0; i--) {
-        const [p, f] = series[i];
-        if (!p && !f) continue;
-        const r = tb.insertRow();
-        [d.full[i], fmt(p), fmt(f), fmt(p + f), pct(p, p + f)].forEach((v, j) => { const c = r.insertCell(); c.textContent = v; if (j) c.className = 'num'; });
+    /* tooltip: first line is the period, then rows of [color, value, label], then an optional footer */
+    const tipShow = (tip, x, y, W, title, rows, foot) => {
+      tip.replaceChildren(div('t', title));
+      rows.forEach(([color, value, label]) => {
+        const row = div('row'), key = document.createElement('i'), b = document.createElement('b'), s = document.createElement('span');
+        key.style.background = color; b.textContent = value; s.textContent = label;
+        row.append(key, b, s); tip.appendChild(row);
+      });
+      if (foot) tip.appendChild(div('t', foot));
+      tip.hidden = false;
+      tip.style.left = Math.min(Math.max(x, 80), W - 80) + 'px';
+      tip.style.top = Math.max(y, 96) + 'px';
+    };
+    /* one tab stop per chart; arrow keys move between items */
+    const roving = (items, keys) => {
+      if (!items.length) return;
+      let at = items.length - 1;
+      items[at].setAttribute('tabindex', '0');
+      items.forEach((item, i) => item.addEventListener('keydown', e => {
+        const next = keys(e.key, i);
+        if (next == null || next < 0 || next >= items.length) return;
+        e.preventDefault();
+        items[at].setAttribute('tabindex', '-1'); at = next;
+        items[at].setAttribute('tabindex', '0'); items[at].focus();
+      }));
+    };
+    const linear = (key, i, last) => ({ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: last})[key];
+    const hook = (node, show, hide) => {
+      node.addEventListener('pointerenter', show); node.addEventListener('pointerleave', hide);
+      node.addEventListener('focus', show); node.addEventListener('blur', hide);
+    };
+    const frame = (plot, H, minW = 0) => {
+      const W = Math.max(plot.clientWidth, 280, minW);
+      const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H}, plot);
+      svg.style.height = H + 'px';
+      const tip = div('chart-tip'); tip.hidden = true; tip.setAttribute('role', 'status');
+      plot.appendChild(tip);
+      return {W, svg, tip};
+    };
+    const yAxis = (svg, m, W, base, ih, ticks, step, label, lo = 0) => {
+      const grid = el('g', {class: 'grid'}, svg);
+      for (let i = 0; i <= ticks; i++) {
+        const v = lo + step * i, y = base - ih * i / ticks;
+        if (i) el('line', {x1: m.l, x2: W - m.r, y1: y, y2: y}, grid);
+        el('text', {x: m.l - 8, y: y + 4, 'text-anchor': 'end'}, svg).textContent = label(v);
       }
-      if (!tb.rows.length) { const c = tb.insertRow().insertCell(); c.colSpan = 5; c.className = 'noresult'; c.textContent = 'ไม่มีข้อมูลในช่วงนี้'; }
-      wrap.replaceChildren(t);
+      el('line', {class: 'baseline', x1: m.l, x2: W - m.r, y1: base, y2: base}, svg);
+    };
+    const legend = (card, items) => {
+      const box = $('[data-legend]', card);
+      box.replaceChildren();
+      items.forEach(([kind, color, text]) => {
+        const s = document.createElement('span'), i = document.createElement('i');
+        i.className = kind === 'line' ? 'sw line' : 'sw';
+        i.style.background = color;
+        if (kind === 'none') i.style.boxShadow = 'inset 0 0 0 1px #c3ccd6';
+        s.append(i, document.createTextNode(text));
+        box.appendChild(s);
+      });
+    };
+
+    /* View 1: stacked pass/fail columns */
+    const drawCount = (card, plot, d, series, colors) => {
+      legend(card, [['bar', colors.pass, 'ผ่าน'], ['bar', colors.fail, 'ไม่ผ่าน']]);
+      const H = 250, m = {t: 14, r: 6, b: 30, l: 48}, {W, svg, tip} = frame(plot, H);
+      const iw = W - m.l - m.r, ih = H - m.t - m.b, base = m.t + ih;
+      const {step, ticks} = niceAxis(Math.max(...series.map(([p, f]) => p + f))), top = step * ticks;
+      yAxis(svg, m, W, base, ih, ticks, step, v => v >= 10000 ? fmt(v / 1000) + 'K' : fmt(v));
+      const n = series.length, band = iw / n, bw = Math.min(24, Math.max(3, band * 0.62));
+      const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / 58))));
+      const cols = series.map(([p, f], i) => {
+        const cx = m.l + band * i + band / 2, x = cx - bw / 2;
+        const hp = p ? Math.max(1.5, ih * p / top) : 0, hf = f ? Math.max(1.5, ih * f / top) : 0, gap = p && f ? 2 : 0;
+        const col = el('g', {class: 'col', tabindex: '-1', role: 'img', 'aria-label': `${d.full[i]}: ผ่าน ${p} ไม่ผ่าน ${f}`}, svg);
+        el('rect', {class: 'hit', x: m.l + band * i, y: m.t, width: band, height: ih, rx: 4}, col);
+        if (p && f) el('rect', {fill: colors.pass, x, y: base - hp, width: bw, height: hp}, col);
+        else if (p) el('path', {fill: colors.pass, d: topRound(x, base - hp, bw, hp)}, col);
+        if (f) el('path', {fill: colors.fail, d: topRound(x, base - hp - gap - hf, bw, hf)}, col);
+        if ((n - 1 - i) % every === 0) el('text', {x: cx, y: H - 9, 'text-anchor': 'middle'}, svg).textContent = d.labels[i];
+        hook(col, () => tipShow(tip, cx, base - hp - gap - hf - 10, W, d.full[i],
+          [[colors.pass, fmt(p), 'ผ่าน'], [colors.fail, fmt(f), 'ไม่ผ่าน']],
+          p + f ? `รวม ${fmt(p + f)} · ผ่าน ${pct(p, p + f)}` : 'ไม่มีรายการ'), () => { tip.hidden = true; });
+        return col;
+      });
+      roving(cols, (k, i) => linear(k, i, cols.length - 1));
+    };
+
+    /* View 2: pass-rate line with crosshair */
+    const drawRate = (card, plot, d, series) => {
+      legend(card, [['line', RATE, 'อัตราผ่าน (%)']]);
+      const H = 250, m = {t: 18, r: 44, b: 30, l: 48}, {W, svg, tip} = frame(plot, H);
+      const iw = W - m.l - m.r, ih = H - m.t - m.b, base = m.t + ih;
+      const rates = series.map(([p, f]) => p + f ? p * 100 / (p + f) : null);
+      const known = rates.filter(v => v != null);
+      const minRate = Math.min(...known);
+      const step = minRate >= 80 ? 5 : minRate >= 50 ? 10 : 20;
+      const lo = Math.max(0, Math.floor((minRate - 1) / step) * step), ticks = (100 - lo) / step;
+      yAxis(svg, m, W, base, ih, ticks, step, v => v + '%', lo);
+      const n = series.length, band = iw / n;
+      const X = i => m.l + band * i + band / 2, Y = v => base - ih * (v - lo) / (100 - lo);
+      const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / 58))));
+      for (let i = 0; i < n; i++) if ((n - 1 - i) % every === 0) el('text', {x: X(i), y: H - 9, 'text-anchor': 'middle'}, svg).textContent = d.labels[i];
+      /* segments break where a bucket has no data */
+      let seg = [];
+      const flush = () => {
+        if (seg.length > 1) {
+          const line = seg.map(([x, y], j) => `${j ? 'L' : 'M'}${x},${y}`).join('');
+          el('path', {d: `${line}L${seg[seg.length - 1][0]},${base}L${seg[0][0]},${base}Z`, fill: RATE, 'fill-opacity': '0.1'}, svg);
+          el('path', {d: line, fill: 'none', stroke: RATE, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}, svg);
+        } else if (seg.length === 1) {
+          el('circle', {cx: seg[0][0], cy: seg[0][1], r: 3, fill: RATE}, svg);
+        }
+        seg = [];
+      };
+      rates.forEach((v, i) => { if (v == null) flush(); else seg.push([X(i), Y(v)]); });
+      flush();
+      /* end marker + direct label on the latest known value */
+      const last = rates.map((v, i) => [v, i]).filter(([v]) => v != null).pop();
+      if (last) {
+        el('circle', {cx: X(last[1]), cy: Y(last[0]), r: 4.5, fill: RATE, stroke: '#fff', 'stroke-width': 2}, svg);
+        el('text', {x: X(last[1]) + 8, y: Y(last[0]) + 4, class: 'endlabel'}, svg).textContent = Math.round(last[0]) + '%';
+      }
+      const cross = el('line', {class: 'crosshair', y1: m.t, y2: base, x1: 0, x2: 0, visibility: 'hidden'}, svg);
+      const dot = el('circle', {r: 4.5, fill: RATE, stroke: '#fff', 'stroke-width': 2, cx: 0, cy: 0, visibility: 'hidden'}, svg);
+      const show = i => {
+        const [p, f] = series[i], v = rates[i];
+        cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
+        if (v != null) { dot.setAttribute('cx', X(i)); dot.setAttribute('cy', Y(v)); dot.setAttribute('visibility', 'visible'); }
+        else dot.setAttribute('visibility', 'hidden');
+        tipShow(tip, X(i), v != null ? Y(v) - 12 : m.t + 40, W, d.full[i],
+          v != null ? [[RATE, (Math.round(v * 10) / 10) + '%', 'ผ่าน']] : [], v != null ? `ผ่าน ${fmt(p)} จาก ${fmt(p + f)}` : 'ไม่มีข้อมูล');
+      };
+      const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+      const cols = series.map((_, i) => {
+        const g = el('g', {class: 'col', tabindex: '-1', role: 'img',
+          'aria-label': `${d.full[i]}: ${rates[i] == null ? 'ไม่มีข้อมูล' : 'ผ่าน ' + Math.round(rates[i]) + '%'}`}, svg);
+        el('rect', {class: 'hit', x: m.l + band * i, y: m.t, width: band, height: ih}, g);
+        hook(g, () => show(i), hide);
+        return g;
+      });
+      roving(cols, (k, i) => linear(k, i, cols.length - 1));
+    };
+
+    /* View 3: calendar heatmap, weeks as columns, Monday..Sunday as rows */
+    const drawCalendar = (card, plot, d, series) => {
+      legend(card, [['none', NODATA, 'ไม่มีข้อมูล'], ['bar', ZERO, 'ไม่มีรายการไม่ผ่าน'],
+        ...HEAT_BINS.map(([, text], i) => ['bar', HEAT[i], 'ไม่ผ่าน ' + text])]);
+      const weeks = Math.ceil(series.length / 7), m = {t: 20, r: 4, b: 4, l: 26};
+      const W0 = Math.max(plot.clientWidth, 280), cell = Math.max(10, Math.min(16, Math.floor((W0 - m.l - m.r) / weeks) - 2));
+      const H = m.t + 7 * (cell + 2) + m.b, {W, svg, tip} = frame(plot, H, m.l + weeks * (cell + 2) + m.r);
+      requestAnimationFrame(() => { plot.scrollLeft = plot.scrollWidth; });
+      ['จ', '', 'พ', '', 'ศ', '', 'อา'].forEach((t, r) => {
+        if (t) el('text', {x: 0, y: m.t + r * (cell + 2) + cell - 1}, svg).textContent = t;
+      });
+      let lastMonth = '';
+      const cells = series.map(([p, f], i) => {
+        const w = Math.floor(i / 7), r = i % 7, x = m.l + w * (cell + 2), y = m.t + r * (cell + 2);
+        if (r === 0 && d.labels[i] !== lastMonth) {
+          lastMonth = d.labels[i];
+          if (w < weeks - 1) el('text', {x, y: m.t - 7}, svg).textContent = d.labels[i];
+        }
+        const g = el('g', {class: 'col', tabindex: '-1', role: 'img',
+          'aria-label': `${d.full[i]}: ${p + f ? `ผ่าน ${p} ไม่ผ่าน ${f}` : 'ไม่มีข้อมูล'}`}, svg);
+        el('rect', {x: x - 1, y: y - 1, width: cell + 2, height: cell + 2, fill: 'transparent'}, g);
+        const box = el('rect', {x, y, width: cell, height: cell, rx: 2, fill: heatColor(p, f), class: 'heat'}, g);
+        if (!p && !f) { box.setAttribute('stroke', '#dde3ea'); box.setAttribute('stroke-width', '1'); }
+        hook(g, () => tipShow(tip, x + cell / 2, y - 8, W, d.full[i],
+          p + f ? [['#2aa874', fmt(p), 'ผ่าน'], ['#c23b33', fmt(f), 'ไม่ผ่าน']] : [],
+          p + f ? `ไม่ผ่าน ${pct(f, p + f)}` : 'ไม่มีข้อมูล'), () => { tip.hidden = true; });
+        return g;
+      });
+      roving(cells, (k, i) => ({ArrowRight: i + 7, ArrowLeft: i - 7, ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: cells.length - 1})[k]);
+    };
+
+    /* View 4: top failing customers as a ranked horizontal bar list (HTML) */
+    const drawTop = (card, plot, rows, colors) => {
+      legend(card, [['bar', colors.fail, 'จำนวนรายการไม่ผ่าน']]);
+      const list = document.createElement('ol');
+      list.className = 'toplist';
+      const max = Math.max(...rows.map(r => r[2]));
+      rows.forEach(([serial, name, fails, total]) => {
+        const li = document.createElement('li');
+        li.tabIndex = 0;
+        li.setAttribute('aria-label', `${serial} ${name}: ไม่ผ่าน ${fails} จาก ${total} รายการ`);
+        li.title = `${serial} ${name} · ไม่ผ่าน ${fails} จาก ${total} (${pct(fails, total)})`;
+        const who = div('who'), s = document.createElement('b'), nm = document.createElement('span');
+        s.textContent = serial; nm.textContent = name;
+        who.append(s, nm);
+        const track = div('track'), bar = document.createElement('i');
+        bar.style.width = Math.max(2, fails * 100 / max) + '%'; bar.style.background = colors.fail;
+        track.appendChild(bar);
+        li.append(who, track, div('val', fmt(fails)));
+        list.appendChild(li);
+      });
+      plot.appendChild(list);
+    };
+
+    const table = (card, head, rows) => {
+      const t = document.createElement('table');
+      const hr = t.createTHead().insertRow();
+      head.forEach(h => { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); });
+      const tb = t.createTBody();
+      rows.forEach(r => { const tr = tb.insertRow(); r.forEach((v, j) => { const c = tr.insertCell(); c.textContent = v; if (j && /^[\d,.%]+$/.test(v)) c.className = 'num'; }); });
+      if (!rows.length) { const c = tb.insertRow().insertCell(); c.colSpan = head.length; c.className = 'noresult'; c.textContent = 'ไม่มีข้อมูลในช่วงนี้'; }
+      $('[data-table]', card).replaceChildren(t);
     };
 
     const draw = card => {
-      const service = card.dataset.service;
-      const d = chartData[state.source][state.period];
-      const series = d.series[service];
+      const service = card.dataset.service, src = chartData[state.source];
+      const period = state.view === 'calendar' ? 'calendar' : state.period;
+      const d = src[period], series = d.series[service];
       const plot = $('[data-plot]', card);
+      const colors = {pass: getComputedStyle(card).getPropertyValue('--c-pass').trim(), fail: getComputedStyle(card).getPropertyValue('--c-fail').trim()};
       plot.replaceChildren();
       let sp = 0, sf = 0;
       series.forEach(([p, f]) => { sp += p; sf += f; });
       const sum = sp + sf;
       $('[data-rate]', card).textContent = sum ? pct(sp, sum) : '–';
       $('[data-totals]', card).textContent = sum ? `ผ่าน ${fmt(sp)} · ไม่ผ่าน ${fmt(sf)} · รวม ${fmt(sum)}` : 'ไม่มีข้อมูลในช่วงนี้';
-      buildTable(card, d, series);
-      if (!sum) { plot.appendChild(div('empty', 'ไม่มีข้อมูลในช่วงนี้ — ลองเปลี่ยนช่วงเวลาหรือแหล่งข้อมูล')); return; }
-
-      const W = Math.max(plot.clientWidth, 280), H = 250, m = {t: 14, r: 6, b: 30, l: 44};
-      const iw = W - m.l - m.r, ih = H - m.t - m.b, base = m.t + ih;
-      const {step, ticks} = niceAxis(Math.max(...series.map(([p, f]) => p + f))), top = step * ticks;
-      const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H}, plot);
-      const grid = el('g', {class: 'grid'}, svg);
-      for (let i = 0; i <= ticks; i++) {
-        const v = step * i, y = base - ih * v / top;
-        if (i) el('line', {x1: m.l, x2: W - m.r, y1: y, y2: y}, grid);
-        el('text', {x: m.l - 8, y: y + 4, 'text-anchor': 'end'}, svg).textContent = v >= 10000 ? fmt(v / 1000) + 'K' : fmt(v);
+      const filled = series.map((v, i) => [d.full[i], ...v]).filter(([, p, f]) => p + f).reverse();
+      if (state.view === 'top') {
+        const rows = src.top[state.period][service];
+        table(card, ['Serial', 'ลูกค้า', 'ไม่ผ่าน', 'ทั้งหมด', '% ไม่ผ่าน'],
+          rows.map(([s, n, f, t]) => [s, n, fmt(f), fmt(t), pct(f, t)]));
+        if (!rows.length) { legend(card, []); plot.appendChild(div('empty', sum ? 'ไม่มีลูกค้าที่ไม่ผ่านในช่วงนี้' : 'ไม่มีข้อมูลในช่วงนี้')); return; }
+        drawTop(card, plot, rows, colors);
+        return;
       }
-      el('line', {class: 'baseline', x1: m.l, x2: W - m.r, y1: base, y2: base}, svg);
-      const n = series.length, band = iw / n, bw = Math.min(24, Math.max(3, band * 0.62));
-      const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(iw / 58))));
-      const tip = div('chart-tip'); tip.hidden = true; tip.setAttribute('role', 'status');
-      plot.appendChild(tip);
-      const colors = {pass: getComputedStyle(card).getPropertyValue('--c-pass'), fail: getComputedStyle(card).getPropertyValue('--c-fail')};
-      const cols = [];
-      series.forEach(([p, f], i) => {
-        const cx = m.l + band * i + band / 2, x = cx - bw / 2;
-        const hp = p ? Math.max(1.5, ih * p / top) : 0, hf = f ? Math.max(1.5, ih * f / top) : 0, gap = p && f ? 2 : 0;
-        const col = el('g', {class: 'col', tabindex: '-1', role: 'img', 'aria-label': `${d.full[i]}: ผ่าน ${p} ไม่ผ่าน ${f}`}, svg);
-        el('rect', {class: 'hit', x: m.l + band * i, y: m.t, width: band, height: ih, rx: 4}, col);
-        if (p && f) el('rect', {class: 'pass', x, y: base - hp, width: bw, height: hp}, col);
-        else if (p) el('path', {class: 'pass', d: topRound(x, base - hp, bw, hp)}, col);
-        if (f) el('path', {class: 'fail', d: topRound(x, base - hp - gap - hf, bw, hf)}, col);
-        if ((n - 1 - i) % every === 0) el('text', {x: cx, y: H - 9, 'text-anchor': 'middle'}, svg).textContent = d.labels[i];
-        const show = () => {
-          tip.replaceChildren(div('t', d.full[i]));
-          [['pass', 'ผ่าน', p], ['fail', 'ไม่ผ่าน', f]].forEach(([c, label, v]) => {
-            const row = div('row'), key = document.createElement('i'), b = document.createElement('b'), s = document.createElement('span');
-            key.style.background = colors[c]; b.textContent = fmt(v); s.textContent = label;
-            row.append(key, b, s); tip.appendChild(row);
-          });
-          tip.appendChild(div('t', p + f ? `รวม ${fmt(p + f)} · ผ่าน ${pct(p, p + f)}` : 'ไม่มีรายการ'));
-          tip.hidden = false;
-          tip.style.left = Math.min(Math.max(cx, 80), W - 80) + 'px';
-          tip.style.top = Math.max(base - hp - gap - hf - 10, 96) + 'px';
-        };
-        const hide = () => { tip.hidden = true; };
-        col.addEventListener('pointerenter', show);
-        col.addEventListener('pointerleave', hide);
-        col.addEventListener('focus', show);
-        col.addEventListener('blur', hide);
-        cols.push(col);
-      });
-      /* one tab stop per chart; arrow keys move between columns */
-      let at = cols.length - 1;
-      cols[at].setAttribute('tabindex', '0');
-      cols.forEach((col, i) => col.addEventListener('keydown', e => {
-        const next = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: cols.length - 1}[e.key];
-        if (next == null || next < 0 || next >= cols.length) return;
-        e.preventDefault();
-        cols[at].setAttribute('tabindex', '-1'); at = next;
-        cols[at].setAttribute('tabindex', '0'); cols[at].focus();
-      }));
+      if (state.view === 'rate') table(card, ['ช่วง', '% ผ่าน', 'ผ่าน', 'รวม'], filled.map(([l, p, f]) => [l, pct(p, p + f), fmt(p), fmt(p + f)]));
+      else table(card, ['ช่วง', 'ผ่าน', 'ไม่ผ่าน', 'รวม', '% ผ่าน'], filled.map(([l, p, f]) => [l, fmt(p), fmt(f), fmt(p + f), pct(p, p + f)]));
+      if (!sum) { legend(card, []); plot.appendChild(div('empty', 'ไม่มีข้อมูลในช่วงนี้ — ลองเปลี่ยนช่วงเวลาหรือแหล่งข้อมูล')); return; }
+      if (state.view === 'rate') drawRate(card, plot, d, series);
+      else if (state.view === 'calendar') drawCalendar(card, plot, d, series);
+      else drawCount(card, plot, d, series, colors);
     };
 
     const cards = $$('.chart-card', chartRoot);
+    const periodGroup = $('[data-chart-period]', chartRoot);
     const drawAll = () => {
-      const d = chartData[state.source][state.period];
+      const calendar = state.view === 'calendar';
+      chartRoot.classList.toggle('is-calendar', calendar);
+      const d = chartData[state.source][calendar ? 'calendar' : state.period];
       $('[data-chart-range]', chartRoot).textContent = d.full[0] + ' – ' + d.full[d.full.length - 1];
+      $('[data-chart-note]', chartRoot).textContent = VIEW_NOTE[state.view] + ' · ชี้หรือกด Tab แล้วใช้ปุ่มลูกศรเพื่อดูตัวเลข';
+      $$('button', periodGroup).forEach(b => { b.disabled = calendar; });
+      periodGroup.title = calendar ? 'มุมมองปฏิทินแสดง 53 สัปดาห์ล่าสุดเสมอ' : '';
       cards.forEach(draw);
     };
-    [['[data-chart-period]', 'period'], ['[data-chart-source]', 'source']].forEach(([sel, key]) => {
+    [['[data-chart-view]', 'view'], ['[data-chart-period]', 'period'], ['[data-chart-source]', 'source']].forEach(([sel, key]) => {
       const group = $(sel, chartRoot);
       const sync = () => $$('button', group).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.value === state[key])));
       $$('button', group).forEach(b => b.addEventListener('click', () => { state[key] = b.dataset.value; sync(); drawAll(); }));

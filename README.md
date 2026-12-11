@@ -11,6 +11,8 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
 - **Day / month / year charts (กราฟ วัน เดือน ปี)**: stacked pass/fail columns per service for the last 30 days,
   12 months or up to 10 years, from the ledger or the automatic checks; pass rate per range, hover/keyboard
   tooltips, and a table view under each chart. Drawn in plain SVG by the page itself (no chart library).
+  Four views: **จำนวน** (stacked counts), **อัตราผ่าน %** (pass-rate line with crosshair),
+  **ปฏิทิน** (one-year daily heatmap of the fail share) and **ไม่ผ่านบ่อย** (top 10 failing customers).
 - **New layout**: sticky top bar with previous/next day buttons, Thai Buddhist-era dates,
   one panel per service with a per-customer "tape" (one cell per customer, red = failed) so failures show at a glance.
 - **ต้องตามต่อ** block lists every failed customer with the reason before the full tables.

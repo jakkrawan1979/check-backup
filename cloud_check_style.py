@@ -248,6 +248,26 @@ footer.site .copy{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.12);pa
 .chart-tip .row{display:flex;align-items:center;gap:8px}
 .chart-tip .row i{display:inline-block;width:12px;height:2px;border-radius:1px}
 .chart-tip .row b{font-weight:700;min-width:3ch;text-align:right}
+.sw.line{width:16px;height:3px;border-radius:2px}
+.chart-legend{flex-wrap:wrap;row-gap:4px}
+.pills button:disabled{opacity:.45;cursor:not-allowed}
+.chart-plot .crosshair{stroke:#9aa8b6;stroke-width:1}
+.chart-plot .endlabel{fill:var(--ink);font-weight:700}
+.chart-plot .heat{transition:none}
+.chart-plot .col:focus-visible .heat{stroke:var(--orange);stroke-width:2}
+.toplist{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:6px}
+.toplist li{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 3.5ch;gap:10px;align-items:center;padding:4px 6px;border-radius:8px}
+.toplist li:hover,.toplist li:focus-visible{background:#f4f7f9}
+.toplist .who{display:flex;flex-direction:column;min-width:0;font-size:.86rem;line-height:1.3}
+.toplist .who b{font-weight:700}
+.toplist .who span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toplist .track{height:14px}
+.toplist .track i{display:block;height:14px;border-radius:0 4px 4px 0}
+.toplist .val{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+#charts.is-calendar .chart-grid{grid-template-columns:1fr}
+#charts.is-calendar .chart-plot{min-height:0;overflow-x:auto;overflow-y:visible;padding-top:4px}
+#charts.is-calendar .chart-plot svg{width:auto}
+.chart-stat span{white-space:nowrap}
 .chart-table{margin-top:10px;max-height:300px}
 .chart-card [data-table-toggle]{margin-top:8px}
 .chart-note{margin-top:12px}
