@@ -1,0 +1,65 @@
+"""Atomic local history for the two daily cloud checks."""
+import json
+import os
+import re
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+BKK = timezone(timedelta(hours=7))
+DATA_DIR = Path(os.environ.get('CLOUD_CHECK_DATA_DIR', str(Path(__file__).resolve().parent.parent / 'data' / 'cloud-check-history')))
+SERVICES = {'cloud-server', 'cloud-backup'}
+
+
+def save(service, rows=None, error=None, observed_at=None):
+    if service not in SERVICES:
+        raise ValueError('invalid service')
+    observed_at = observed_at or datetime.now(BKK)
+    if observed_at.tzinfo is None:
+        raise ValueError('timestamp must have timezone')
+    day = (observed_at.astimezone(BKK) - timedelta(days=1)).date().isoformat()
+    records = []
+    for row in rows or []:
+        serial, name, status, detail = row
+        records.append({'serial': str(serial), 'name': str(name),
+                        'status': 'pass' if status == 'pass' else 'fail',
+                        'reason': str(detail) if status != 'pass' else '',
+                        'detail': str(detail) if status == 'pass' else ''})
+    if error:
+        state = 'incomplete'
+    elif not records:
+        state = 'incomplete'
+        error = 'ไม่พบข้อมูลลูกค้า'
+    else:
+        state = 'complete'
+    document = {'schema': 1, 'service': service, 'data_date': day,
+                'checked_at': observed_at.isoformat(), 'state': state,
+                'error': str(error)[:500] if error else None,
+                'total': len(records), 'passed': sum(r['status'] == 'pass' for r in records),
+                'failed': sum(r['status'] == 'fail' for r in records),
+                'rows': records}
+    DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(DATA_DIR, 0o700)
+    destination = DATA_DIR / f'{day}-{service}.json'
+    fd, temporary = tempfile.mkstemp(prefix='.cloud-check-', dir=DATA_DIR)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            json.dump(document, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, destination)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return destination
+
+
+def read(service, day):
+    if service not in SERVICES or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+        raise ValueError('invalid filter')
+    try:
+        path = DATA_DIR / f'{day}-{service}.json'
+        return json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None

@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloud check daily dashboard (local access via SSH tunnel)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/deploy/cloud-check
+Environment=CLOUD_CHECK_DATA_DIR=/home/deploy/cloud-check/history
+ExecStart=/usr/bin/python3 /home/deploy/cloud-check/cloud_check_web.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
