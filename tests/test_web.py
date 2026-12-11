@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -143,13 +144,13 @@ class DashboardTest(unittest.TestCase):
         status, headers, _ = self.post(self.valid_entry())
         self.assertEqual(status, 303)
         self.assertIn('saved=1', headers['Location'])
-        with sqlite3.connect(os.environ['CLOUD_CHECK_DB']) as db:
+        with closing(sqlite3.connect(cloud_job_web.DB)) as db:
             row = db.execute("SELECT db_count,db_names,source FROM job_entries WHERE serial='TEST-1'").fetchone()
         self.assertEqual(row, ('4', 'a,b', 'manual'))
 
     def test_cloud_server_entry_ignores_backup_only_fields(self):
         self.post(self.valid_entry(service='cloud-server', serial='TEST-2', size_or_count='2 GB'))
-        with sqlite3.connect(os.environ['CLOUD_CHECK_DB']) as db:
+        with closing(sqlite3.connect(cloud_job_web.DB)) as db:
             row = db.execute("SELECT size,db_count,db_names FROM job_entries WHERE serial='TEST-2'").fetchone()
         self.assertEqual(row, ('2 GB', '', ''))
 
