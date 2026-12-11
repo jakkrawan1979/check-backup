@@ -42,6 +42,18 @@ Open http://127.0.0.1:9187/ . Demo customers are invented.
 4. Adapt paths/user in `cloud-check-web.service`, then
    `systemctl --user daemon-reload && systemctl --user restart cloud-check-web`.
 
+## Install / update on the VM
+Run on the VM as the app user (e.g. `deploy`). It downloads this branch, runs the tests, backs up the
+current `.py` files and `jobs.sqlite3` to `~/cloud-check/backups/<time>/`, installs, restarts the
+`cloud-check-web` user service, checks `/health`, and rolls back automatically if the check fails.
+`jobs.sqlite3` and the history folder are never modified.
+```bash
+curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/install.sh -o install.sh
+bash install.sh
+```
+Override with `APP_DIR=... SERVICE=... PORT=... bash install.sh`. If the VM has no internet, copy the repo
+folder over with `scp` and run `SOURCE_DIR=/path/to/check-backup bash install.sh`.
+
 ## Tests
 ```bash
 python3 -m unittest discover -s tests -v
