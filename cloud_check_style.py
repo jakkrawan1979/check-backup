@@ -272,7 +272,6 @@ footer.site .copy{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.12);pa
 .chart-card [data-table-toggle]{margin-top:8px}
 .chart-note{margin-top:12px}
 @media (max-width:900px){.chart-grid{grid-template-columns:1fr}}
-@media print{.chart-filters,[data-table-toggle]{display:none!important}.chart-table[hidden]{display:block}}
 
 @media (max-width:900px){
   .hero .wrap{grid-template-columns:1fr;gap:26px;padding-top:30px;padding-bottom:34px}
@@ -293,14 +292,57 @@ footer.site .copy{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.12);pa
   footer.site .wrap{grid-template-columns:1fr}
   .dropdown-menu{left:auto;right:-60px}
 }
+.print-head{display:none}
+.print-parts{border:0;margin:0;padding:18px 22px 6px;display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}
+.check{display:flex;gap:10px;align-items:center;font-weight:500;cursor:pointer;min-height:32px}
+.check input{width:18px;height:18px;accent-color:var(--teal);margin:0}
+.print-hint{padding:4px 22px 14px;color:var(--muted);font-size:.85rem}
+.print-error{padding:0 22px 12px;color:#b3261e;font-weight:600;font-size:.9rem}
+.dialog-actions .btn svg{width:16px;height:16px}
+@media (max-width:560px){.print-parts{grid-template-columns:1fr}}
+
+/* Printed report: what is on screen, filters shown as labels, controls removed */
+@page{size:A4;margin:12mm 11mm 14mm}
 @media print{
-  body{background:#fff}
-  .navbar,.hero .actions,.hero-card,.toolbar,.entry,.pills,.skip{display:none!important}
-  .hero{background:#fff;color:#000}.hero h1 span{color:#000}.hero .sub{color:#333}
-  .tabpanel[hidden]{display:block}
-  .tablewrap{max-height:none;overflow:visible}
+  html{font-size:12px}
+  body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .navbar,.hero,.entry,.skip,.no-print,footer.site,dialog,.toast,.help,[data-table-toggle],
+  .print-part.is-off,.toolbar input[type=search]:placeholder-shown,.chart-tip{display:none!important}
+  .wrap{max-width:none;padding:0}
+  main{padding:0!important}
+  .print-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;border-bottom:2px solid var(--teal);padding-bottom:8px;margin-bottom:6px}
+  .print-head div{display:flex;flex-direction:column}
+  .print-head div:last-child{text-align:right}
+  .print-head b{font-size:1.25rem;color:var(--ink)}
+  .print-head span{color:var(--muted);font-size:.9rem}
+  .section-head{margin:16px 0 8px;break-after:avoid}
+  .section-head p{display:none}
+  .panel,.card,.chart-card{box-shadow:none;border:1px solid #d5dde4}
+  .card,.attention li,tr,.chart-head,.chart-plot{break-inside:avoid}
+  .chart-card{break-inside:auto}
+  .chart-head,.chart-legend{break-after:avoid}
+  .ledger{font-size:.78rem}
+  .ledger th,.ledger td{white-space:normal;padding:4px 5px}
+  td.wrap-any{min-width:0}
+  table{width:100%;table-layout:auto}
+  .cards{grid-template-columns:1fr 1fr}
+  .chart-grid{display:block}
+  .chart-card{margin-bottom:10px}
+  .chart-plot{min-height:0;overflow:visible!important}
+  .chart-plot svg{width:100%!important;height:auto!important}
+  .chart-table[hidden]{display:block}
+  .chart-table{margin-top:8px}
+  .pills{background:none;padding:0;gap:0}
+  .pills button{display:none}
+  .pills button[aria-pressed="true"],.pills button[aria-selected="true"]{display:inline-block;box-shadow:none;background:#eef2f5;color:var(--ink);min-height:0;padding:2px 10px;border-radius:6px;font-size:.9rem}
+  .pills button:disabled{opacity:1}
+  #charts.is-calendar [data-chart-period]{display:none}
+  .toolbar,.chart-filters{gap:6px;margin-bottom:8px}
+  .toolbar input[type=search]{flex:0 1 auto;border:0;background:#eef2f5;padding:2px 10px;min-height:0;font-size:.9rem}
+  .tablewrap{max-height:none;overflow:visible;border:0}
   th{position:static}
-  .panel,.card{box-shadow:none;break-inside:avoid}
-  footer.site{background:#fff;color:#333}
+  thead{display:table-header-group}
+  table{font-size:.92rem}
+  a{color:inherit;text-decoration:none}
 }
 </style>'''

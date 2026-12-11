@@ -122,6 +122,19 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(len(data['ledger']['day']['keys']), 30)
         self.assertGreater(sum(p + f for p, f in data['ledger']['month']['series']['cloud-server']), 0)
 
+    def test_print_report_parts_and_dialog(self):
+        _, _, body = self.get(f'/?date={DAY.isoformat()}')
+        self.assertIn('<dialog id="print-dlg"', body)
+        self.assertEqual(body.count('data-print '), 2)  # navbar + hero buttons
+        self.assertIn('class="print-head"', body)
+        for part in ('summary', 'attention', 'charts', 'daily', 'customers', 'records'):
+            self.assertIn(f'data-part="{part}"', body)
+            self.assertIn(f'name="part" value="{part}" checked', body)
+        # the entry form and history links never print
+        records = body.split('data-part="records"')[1].split('<div class="no-print">')[0]
+        self.assertNotIn('id="manual"', records)
+        self.assertIn('id="manual"', body.split('<div class="no-print">')[1])
+
     def test_failures_listed_in_attention_block(self):
         _, _, body = self.get(f'/?date={DAY.isoformat()}')
         self.assertIn('ต้องตามต่อ', body)

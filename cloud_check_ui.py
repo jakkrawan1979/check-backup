@@ -204,8 +204,9 @@ _JS = r'''
       node.addEventListener('pointerenter', show); node.addEventListener('pointerleave', hide);
       node.addEventListener('focus', show); node.addEventListener('blur', hide);
     };
+    let printWidth = 0;
     const frame = (plot, H, minW = 0) => {
-      const W = Math.max(plot.clientWidth, 280, minW);
+      const W = printWidth ? Math.max(printWidth, minW) : Math.max(plot.clientWidth, 280, minW);
       const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, width: W, height: H}, plot);
       svg.style.height = H + 'px';
       const tip = div('chart-tip'); tip.hidden = true; tip.setAttribute('role', 'status');
@@ -321,7 +322,7 @@ _JS = r'''
       legend(card, [['none', NODATA, 'ไม่มีข้อมูล'], ['bar', ZERO, 'ไม่มีรายการไม่ผ่าน'],
         ...HEAT_BINS.map(([, text], i) => ['bar', HEAT[i], 'ไม่ผ่าน ' + text])]);
       const weeks = Math.ceil(series.length / 7), m = {t: 20, r: 4, b: 4, l: 26};
-      const W0 = Math.max(plot.clientWidth, 280), cell = Math.max(10, Math.min(16, Math.floor((W0 - m.l - m.r) / weeks) - 2));
+      const W0 = printWidth || Math.max(plot.clientWidth, 280), cell = Math.max(10, Math.min(16, Math.floor((W0 - m.l - m.r) / weeks) - 2));
       const H = m.t + 7 * (cell + 2) + m.b, {W, svg, tip} = frame(plot, H, m.l + weeks * (cell + 2) + m.r);
       requestAnimationFrame(() => { plot.scrollLeft = plot.scrollWidth; });
       ['จ', '', 'พ', '', 'ศ', '', 'อา'].forEach((t, r) => {
@@ -436,8 +437,39 @@ _JS = r'''
       });
     });
     let resizeTimer;
-    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawAll, 150); });
+    window.addEventListener('resize', () => { if (printWidth) return; clearTimeout(resizeTimer); resizeTimer = setTimeout(drawAll, 150); });
+    /* A4 portrait content is about 700px wide; printed charts are stacked one per row */
+    window.addEventListener('cc:print', () => { printWidth = 680; drawAll(); });
+    window.addEventListener('cc:print-done', () => { printWidth = 0; drawAll(); });
     drawAll();
+  }
+
+  /* Print report: choose sections, stamp the print time, redraw charts at paper width */
+  const printDlg = $('#print-dlg');
+  const printedAt = $('[data-printed-at]');
+  const stamp = () => {
+    if (printedAt) printedAt.textContent = 'พิมพ์เมื่อ ' + new Date().toLocaleString('th-TH', {dateStyle: 'medium', timeStyle: 'short'});
+  };
+  window.addEventListener('beforeprint', () => { stamp(); window.dispatchEvent(new Event('cc:print')); });
+  window.addEventListener('afterprint', () => window.dispatchEvent(new Event('cc:print-done')));
+  if (printDlg) {
+    const boxes = $$('input[name="part"]', printDlg);
+    const error = $('.print-error', printDlg);
+    $$('[data-print]').forEach(b => b.addEventListener('click', () => {
+      error.hidden = true;
+      if (typeof printDlg.showModal === 'function') printDlg.showModal(); else window.print();
+    }));
+    $('[data-print-cancel]', printDlg).addEventListener('click', () => printDlg.close());
+    boxes.forEach(b => b.addEventListener('change', () => { error.hidden = true; }));
+    $('#print-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const on = new Set(boxes.filter(b => b.checked).map(b => b.value));
+      if (!on.size) { error.hidden = false; return; }
+      $$('.print-part').forEach(p => p.classList.toggle('is-off', !on.has(p.dataset.part)));
+      printDlg.close();
+      setTimeout(() => window.print(), 50);
+    });
+    window.addEventListener('afterprint', () => $$('.print-part').forEach(p => p.classList.remove('is-off')));
   }
 
   /* Toast after a successful save */

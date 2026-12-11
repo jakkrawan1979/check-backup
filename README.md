@@ -13,6 +13,11 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
   tooltips, and a table view under each chart. Drawn in plain SVG by the page itself (no chart library).
   Four views: **จำนวน** (stacked counts), **อัตราผ่าน %** (pass-rate line with crosshair),
   **ปฏิทิน** (one-year daily heatmap of the fail share) and **ไม่ผ่านบ่อย** (top 10 failing customers).
+- **Printable report (พิมพ์รายงาน)**: the พิมพ์ button in the top bar or hero opens a dialog to choose sections
+  (overview, follow-ups, charts, automatic results, customer master, ledger summary). The printout is A4 portrait
+  with a report header (data date, printed-at time); filters chosen on screen print as labels, charts redraw at
+  paper width with their data tables, and the entry form, navigation and history links are left out.
+  Choose "Save as PDF" in the browser's print window for a file.
 - **New layout**: sticky top bar with previous/next day buttons, Thai Buddhist-era dates,
   one panel per service with a per-customer "tape" (one cell per customer, red = failed) so failures show at a glance.
 - **ต้องตามต่อ** block lists every failed customer with the reason before the full tables.

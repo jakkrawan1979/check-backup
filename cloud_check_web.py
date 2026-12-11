@@ -42,6 +42,7 @@ ICON = {
     'globe': _svg('<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>'),
     'pin': _svg('<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>'),
     'plus': _svg('<path d="M12 5v14M5 12h14"/>'),
+    'print': _svg('<path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2"/><path d="M6 14h12v7H6z"/>'),
     'alert': _svg('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>'),
 }
 
@@ -77,6 +78,7 @@ def _navbar():
 <a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
 <a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a></div></details>
 <a href="#customers">ลูกค้า</a></nav>
+<button type="button" class="btn btn-quiet btn-sm" data-print aria-label="พิมพ์รายงาน" aria-haspopup="dialog">{ICON['print']}<span class="lbl"> พิมพ์</span></button>
 <a class="btn btn-outline btn-sm" href="#manual" aria-label="ลงรายการ">{ICON['plus']}<span class="lbl"> ลงรายการ</span></a>
 </div></header>'''
 
@@ -104,7 +106,8 @@ def _hero(day, results, unchecked):
 <div><h1>ผลสำรองข้อมูล {thai_date(day)}<span>{line2}</span></h1>
 <p class="sub">{' · '.join(parts)}</p>
 <div class="actions"><a class="btn btn-primary" href="#manual">ลงรายการประจำวัน</a>
-<a class="btn btn-ghost" href="#attention">ดูรายการที่ต้องตาม</a></div></div>
+<a class="btn btn-ghost" href="#attention">ดูรายการที่ต้องตาม</a>
+<button type="button" class="btn btn-ghost" data-print aria-haspopup="dialog">{ICON['print']} พิมพ์รายงาน</button></div></div>
 <div class="hero-card"><h2>เลือกวันที่ข้อมูล</h2><p>{thai_date(day, weekday=True)}</p>
 <form method="get" action="/"><div class="daypicker">
 <a class="step" href="/?{urlencode({'date': prev_day.isoformat()})}" aria-label="วันก่อนหน้า" data-tip="วันก่อนหน้า">‹</a>
@@ -222,8 +225,37 @@ def _charts(day):
 <script type="application/json" id="chart-data">{data}</script></section>'''
 
 
-def _head(title, text=''):
-    return f'<div class="section-head"><h2>{title}</h2>{f"<p>{text}</p>" if text else ""}</div>'
+def _head(title, text='', cls=''):
+    return f'<div class="section-head{" " + cls if cls else ""}"><h2>{title}</h2>{f"<p>{text}</p>" if text else ""}</div>'
+
+
+# Sections a printed report can contain: (part id, label in the print dialog).
+PRINT_PARTS = (('summary', 'ภาพรวมรายบริการ'), ('attention', 'ต้องตามต่อ'), ('charts', 'กราฟ'),
+               ('daily', 'ผลตรวจอัตโนมัติรายลูกค้า'), ('customers', 'แฟ้มหลักลูกค้า'),
+               ('records', 'สรุปรายการบันทึก'))
+
+
+def _part(key, html):
+    return f'<div class="print-part" data-part="{key}">{html}</div>'
+
+
+def _print_head(day):
+    return (f'<div class="print-head" aria-hidden="true"><div><b>รายงานผลตรวจสำรองข้อมูล Cloud</b>'
+            f'<span>ALL IN ONE SOFTWARE CO., LTD.</span></div><div><b>ข้อมูลวันที่ {thai_date(day, weekday=True)}</b>'
+            f'<span data-printed-at></span></div></div>')
+
+
+
+def _print_dialog():
+    boxes = ''.join(f'<label class="check"><input type="checkbox" name="part" value="{k}" checked> {lbl}</label>'
+                    for k, lbl in PRINT_PARTS)
+    return f'''<dialog id="print-dlg" aria-labelledby="print-title"><form method="dialog" id="print-form">
+<div class="dlg-head"><h2 id="print-title">พิมพ์รายงาน</h2><p>เลือกหัวข้อที่ต้องการพิมพ์ ตัวกรองที่เลือกไว้บนหน้าจอจะใช้กับรายงานด้วย</p></div>
+<fieldset class="print-parts"><legend class="sr-only">หัวข้อในรายงาน</legend>{boxes}</fieldset>
+<p class="print-hint">แนะนำกระดาษ A4 แนวตั้ง · เลือก “บันทึกเป็น PDF” ในหน้าต่างพิมพ์ถ้าต้องการไฟล์</p>
+<p class="print-error" role="alert" hidden>เลือกอย่างน้อยหนึ่งหัวข้อ</p>
+<div class="dialog-actions"><button type="button" class="btn btn-quiet" data-print-cancel>ยกเลิก</button>
+<button type="submit" class="btn btn-primary" value="print">{ICON['print']} พิมพ์</button></div></form></dialog>'''
 
 
 FOOTER = f'''<footer class="site"><div class="wrap">
@@ -252,17 +284,21 @@ def render(day, query='', nonce=''):
             if statuses.get(key) != 'fail':
                 statuses[key] = 'pass' if r.get('status') == 'pass' else 'fail'
     unchecked = sum(1 for svc, serial, *_ in master if (svc, serial) not in statuses)
-    body = f'''{_hero(day, results, unchecked)}
+    ledger = cloud_job_web.render(iso, query, master)
+    manual_at = ledger.find('<section id="manual"')
+    records, manual = (ledger[:manual_at], ledger[manual_at:]) if manual_at >= 0 else (ledger, '')
+    body = f'''{_print_head(day)}{_hero(day, results, unchecked)}
 <main id="content"><div class="wrap">
-{_head('ภาพรวมรายบริการ', 'ผลตรวจไฟล์สำรองของวันนี้ ตรวจโดย Cron ในเช้าวันถัดไป (เวลาไทย)')}
-<div class="cards">{"".join(_card(s, l, item) for (s, l), item in results)}</div>
-{_head('ต้องตามต่อ')}{_attention(results, unchecked)}
-{_head('กราฟ วัน เดือน ปี', 'เลือกมุมมอง ช่วงเวลา และแหล่งข้อมูลได้ ทุกช่วงสิ้นสุดที่วันที่เลือกด้านบน')}{_charts(day)}
-{_head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron')}{_auto_tables(results, query)}
-{_head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก')}{cloud_job_web.customers_section(iso, statuses, master)}
-{_head('สรุปรายการบันทึก')}{cloud_job_web.render(iso, query, master).replace('<section id="manual"', _head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') + '<section id="manual"', 1)}
-{_head('วันที่มีผลตรวจ', f'{HISTORY_DAYS} วันล่าสุด')}{_history(day)}
-</div></main>'''
+{_part('summary', _head('ภาพรวมรายบริการ', 'ผลตรวจไฟล์สำรองของวันนี้ ตรวจโดย Cron ในเช้าวันถัดไป (เวลาไทย)')
+       + f'<div class="cards">{"".join(_card(s, l, item) for (s, l), item in results)}</div>')}
+{_part('attention', _head('ต้องตามต่อ') + _attention(results, unchecked))}
+{_part('charts', _head('กราฟ วัน เดือน ปี', 'เลือกมุมมอง ช่วงเวลา และแหล่งข้อมูลได้ ทุกช่วงสิ้นสุดที่วันที่เลือกด้านบน') + _charts(day))}
+{_part('daily', _head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron') + _auto_tables(results, query))}
+{_part('customers', _head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก') + cloud_job_web.customers_section(iso, statuses, master))}
+{_part('records', _head('สรุปรายการบันทึก') + records)}
+<div class="no-print">{_head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') if manual else ''}{manual}
+{_head('วันที่มีผลตรวจ', f'{HISTORY_DAYS} วันล่าสุด')}{_history(day)}</div>
+</div></main>{_print_dialog()}'''
     return page(f'ผลตรวจ Cloud {thai_date(day)}', body, nonce).encode('utf-8')
 
 
