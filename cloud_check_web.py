@@ -7,7 +7,10 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import json
+
 import cloud_job_web
+import cloud_stats
 from cloud_check_history import DATA_DIR, read
 from cloud_check_style import STYLE
 from cloud_check_ui import script
@@ -70,6 +73,7 @@ def _navbar():
 <details class="dropdown"><summary>รายงาน</summary><div class="dropdown-menu">
 <a href="#daily">ผลตรวจรายลูกค้า<small>จาก Cron อัตโนมัติ</small></a>
 <a href="#customers">แฟ้มหลักลูกค้า<small>สถานะวันนี้ของลูกค้าทุกราย</small></a>
+<a href="#charts">กราฟ วัน เดือน ปี<small>แนวโน้มผ่าน/ไม่ผ่าน</small></a>
 <a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
 <a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a></div></details>
 <a href="#customers">ลูกค้า</a></nav>
@@ -194,6 +198,28 @@ def _history(day):
     return f'<section id="history" class="panel"><div class="history">{links}</div></section>'
 
 
+def _charts(day):
+    """Trend charts: filters in one row above two small-multiple charts (one per service)."""
+    # JSON data block (not executed, so no CSP nonce needed); escape "<" so it cannot close the tag.
+    data = json.dumps(cloud_stats.chart_data(day), ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    cards = ''.join(f'''<article class="chart-card" data-service="{service}">
+<div class="chart-head"><div><h3>{label}</h3><p class="chart-sub" data-totals>&nbsp;</p></div>
+<p class="chart-stat"><b data-rate>–</b><span>ผ่านในช่วงนี้</span></p></div>
+<div class="chart-legend" aria-hidden="true"><span><i class="sw pass"></i>ผ่าน</span><span><i class="sw fail"></i>ไม่ผ่าน</span></div>
+<div class="chart-plot" data-plot role="group" aria-label="กราฟผ่านและไม่ผ่านของ {label}"></div>
+<button type="button" class="btn btn-quiet btn-sm" data-table-toggle aria-expanded="false">ดูเป็นตาราง</button>
+<div class="tablewrap chart-table" data-table hidden></div></article>''' for service, label in SERVICES)
+    return f'''<section id="charts" class="panel">
+<div class="chart-filters"><div class="pills" role="group" aria-label="ช่วงเวลา" data-chart-period>
+<button type="button" data-value="day" aria-pressed="true">รายวัน</button><button type="button" data-value="month" aria-pressed="false">รายเดือน</button><button type="button" data-value="year" aria-pressed="false">รายปี</button></div>
+<div class="pills" role="group" aria-label="แหล่งข้อมูล" data-chart-source>
+<button type="button" data-value="ledger" aria-pressed="true">รายการบันทึก</button><button type="button" data-value="auto" aria-pressed="false">ผลตรวจอัตโนมัติ</button></div>
+<span class="count" data-chart-range></span></div>
+<div class="chart-grid">{cards}</div>
+<p class="count chart-note">นับจำนวนรายการผ่าน/ไม่ผ่านในแต่ละช่วง สิ้นสุดที่วันที่เลือกด้านบน · ชี้หรือกด Tab ที่แท่งเพื่อดูตัวเลข</p>
+<script type="application/json" id="chart-data">{data}</script></section>'''
+
+
 def _head(title, text=''):
     return f'<div class="section-head"><h2>{title}</h2>{f"<p>{text}</p>" if text else ""}</div>'
 
@@ -229,6 +255,7 @@ def render(day, query='', nonce=''):
 {_head('ภาพรวมรายบริการ', 'ผลตรวจไฟล์สำรองของวันนี้ ตรวจโดย Cron ในเช้าวันถัดไป (เวลาไทย)')}
 <div class="cards">{"".join(_card(s, l, item) for (s, l), item in results)}</div>
 {_head('ต้องตามต่อ')}{_attention(results, unchecked)}
+{_head('กราฟ วัน เดือน ปี', 'แนวโน้มจำนวนผ่านและไม่ผ่าน เลือกช่วงเวลาและแหล่งข้อมูลได้')}{_charts(day)}
 {_head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron')}{_auto_tables(results, query)}
 {_head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก')}{cloud_job_web.customers_section(iso, statuses, master)}
 {_head('สรุปรายการบันทึก')}{cloud_job_web.render(iso, query, master).replace('<section id="manual"', _head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') + '<section id="manual"', 1)}

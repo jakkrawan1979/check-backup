@@ -20,7 +20,9 @@ os.environ['CLOUD_CHECK_DB'] = str(TMP / 'jobs.sqlite3')
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
 
 import cloud_check_web  # noqa: E402
+import cloud_check_history  # noqa: E402
 import cloud_job_web  # noqa: E402
+import cloud_stats  # noqa: E402
 import make_demo_data  # noqa: E402
 
 DAY = date(2026, 12, 10)
@@ -34,7 +36,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class DashboardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        make_demo_data.main(TMP, days=3, end=DAY)
+        # Point every module at this test's folder (another test module may have imported them first).
+        cloud_job_web.DB = TMP / 'jobs.sqlite3'
+        for module in (cloud_check_history, cloud_check_web, cloud_stats):
+            module.DATA_DIR = TMP / 'history'
+        make_demo_data.main(TMP, days=3, end=DAY, ledger_days=60)
         hostile = TMP / 'history' / f'{DAY.isoformat()}-cloud-server.json'
         doc = json.loads(hostile.read_text(encoding='utf-8'))
         doc['rows'][0].update(name='<script>alert(1)</script>', status='fail', reason='"><img src=x>')
@@ -104,6 +110,15 @@ class DashboardTest(unittest.TestCase):
         self.assertIn('ยังไม่ตรวจตามแฟ้มหลัก 6 ราย', body)
         self.assertIn('<datalist id="serials-cloud-backup">', body)
         self.assertIn('id="customer-names"', body)
+
+    def test_chart_section_and_data(self):
+        _, _, body = self.get(f'/?date={DAY.isoformat()}')
+        self.assertIn('id="charts"', body)
+        raw = body.split('<script type="application/json" id="chart-data">')[1].split('</script>')[0]
+        data = json.loads(raw)
+        self.assertEqual(set(data), {'ledger', 'auto'})
+        self.assertEqual(len(data['ledger']['day']['keys']), 30)
+        self.assertGreater(sum(p + f for p, f in data['ledger']['month']['series']['cloud-server']), 0)
 
     def test_failures_listed_in_attention_block(self):
         _, _, body = self.get(f'/?date={DAY.isoformat()}')

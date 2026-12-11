@@ -8,6 +8,9 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
   date-picker card; icon cards with status badges; pill tabs; navy tooltips; teal-header confirm modal;
   white pill toast; navy footer. Long tables scroll inside their frame with a sticky header.
 - **Customer master list** (see below).
+- **Day / month / year charts (กราฟ วัน เดือน ปี)**: stacked pass/fail columns per service for the last 30 days,
+  12 months or up to 10 years, from the ledger or the automatic checks; pass rate per range, hover/keyboard
+  tooltips, and a table view under each chart. Drawn in plain SVG by the page itself (no chart library).
 - **New layout**: sticky top bar with previous/next day buttons, Thai Buddhist-era dates,
   one panel per service with a per-customer "tape" (one cell per customer, red = failed) so failures show at a glance.
 - **ต้องตามต่อ** block lists every failed customer with the reason before the full tables.
@@ -40,6 +43,7 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
 - `cloud_check_style.py` — CSS (light/dark, responsive, print).
 - `cloud_check_ui.py` — tabs, table filters, confirm dialog, toast (inline, nonce-tagged).
 - `cloud_job_web.py` — ledger summaries, manual entry form, POST validation.
+- `cloud_stats.py` — day/month/year pass/fail counts for the charts.
 - `cloud_customer_import.py` — import the customer master dumps into the `customers` table.
 - `cloud_job_import.py` — import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
 - `cloud_check_history.py` — automatic daily JSON history writer/reader (used by the Cron scripts).

@@ -217,6 +217,43 @@ footer.site li{display:flex;align-items:center;gap:8px}
 footer.site a{color:#fff}
 footer.site .copy{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.12);padding-top:16px;font-size:.82rem;color:#91a1b4}
 
+/* Trend charts (small multiples, one per service) */
+.chart-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px}
+.chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.chart-card{--c-pass:#2aa874;--c-fail:#c23b33;--c-grid:#e7ecf1;--c-axis:#c3ccd6;border:1px solid var(--line);border-radius:var(--r-lg);padding:16px 18px;min-width:0;background:#fff}
+.chart-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.chart-head h3{margin:0;font-size:1.05rem}
+.chart-sub{font-size:.85rem;color:var(--muted);margin-top:2px}
+.chart-stat{text-align:right}
+.chart-stat b{display:block;font-size:1.6rem;font-weight:800;line-height:1.1;font-variant-numeric:normal}
+.chart-stat span{font-size:.8rem;color:var(--muted)}
+.chart-legend{display:flex;gap:16px;font-size:.84rem;color:var(--muted);margin:10px 0 4px}
+.chart-legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px}
+.sw.pass{background:var(--c-pass)}.sw.fail{background:var(--c-fail)}
+.chart-plot{position:relative;min-height:250px}
+.chart-plot svg{display:block;width:100%;height:250px;overflow:visible}
+.chart-plot .grid line{stroke:var(--c-grid);stroke-width:1}
+.chart-plot .baseline{stroke:var(--c-axis);stroke-width:1}
+.chart-plot text{font:12px "Noto Sans Thai",system-ui,sans-serif;fill:var(--muted);font-variant-numeric:tabular-nums}
+.chart-plot .pass{fill:var(--c-pass)}.chart-plot .fail{fill:var(--c-fail)}
+.chart-plot .col{cursor:default;outline:none}
+.chart-plot .col .hit{fill:transparent}
+.chart-plot .col:hover .hit,.chart-plot .col:focus-visible .hit{fill:rgba(14,107,94,.07)}
+.chart-plot .col:focus-visible .hit{stroke:var(--orange);stroke-width:2}
+.chart-plot .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:.92rem}
+.chart-tip{position:absolute;z-index:5;pointer-events:none;background:var(--navy);color:#fff;border-radius:10px;padding:9px 12px;font-size:.82rem;line-height:1.5;box-shadow:0 10px 26px rgba(0,0,0,.22);white-space:nowrap;transform:translate(-50%,-100%)}
+.chart-tip[hidden]{display:none}
+.chart-tip .t{color:#b9c6d4;margin-bottom:2px}
+.chart-tip .row{display:flex;align-items:center;gap:8px}
+.chart-tip .row i{display:inline-block;width:12px;height:2px;border-radius:1px}
+.chart-tip .row b{font-weight:700;min-width:3ch;text-align:right}
+.chart-table{margin-top:10px;max-height:300px}
+.chart-card [data-table-toggle]{margin-top:8px}
+.chart-note{margin-top:12px}
+@media (max-width:900px){.chart-grid{grid-template-columns:1fr}}
+@media print{.chart-filters,[data-table-toggle]{display:none!important}.chart-table[hidden]{display:block}}
+
 @media (max-width:900px){
   .hero .wrap{grid-template-columns:1fr;gap:26px;padding-top:30px;padding-bottom:34px}
   .cards,.summary{grid-template-columns:1fr}

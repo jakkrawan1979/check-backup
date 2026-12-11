@@ -29,7 +29,7 @@ def customers(n, seed):
     return [(f'DEMO{1000 + i}', f'{rnd.choice(NAMES)} สาขา {i + 1}') for i in range(n)]
 
 
-def main(target, days=10, end=None):
+def main(target, days=10, end=None, ledger_days=730):
     target = Path(target)
     history = target / 'history'
     history.mkdir(parents=True, exist_ok=True)
@@ -61,8 +61,12 @@ def main(target, days=10, end=None):
                    'passed': sum(r['status'] == 'pass' for r in rows),
                    'failed': sum(r['status'] == 'fail' for r in rows), 'rows': rows}
             (history / f'{day.isoformat()}-{service}.json').write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
-            for serial, name in people[:12]:
-                status = 'ผ่าน' if rnd.random() > 0.1 else 'ไม่ผ่าน'
+        # ledger history: 12 entries a day for the recent days, 6 a day further back (for month/year charts)
+        for offset in range(max(days, ledger_days)):
+            day = end - timedelta(days=offset)
+            fail_rate = 0.06 + 0.05 * ((day.month + (service == 'cloud-backup') * 3) % 4) / 3
+            for serial, name in people[:12 if offset < days else 6]:
+                status = 'ผ่าน' if rnd.random() > fail_rate else 'ไม่ผ่าน'
                 backup = service == 'cloud-backup'
                 db.execute('INSERT INTO job_entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                            (service, uuid.uuid4().hex, day.isoformat(), serial, name, status, 'ผู้ตรวจตัวอย่าง',
