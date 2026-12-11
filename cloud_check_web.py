@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import json
 
 import cloud_alerts
+import cloud_customer_web
 import cloud_job_web
 import cloud_settings_web
 import cloud_stats
@@ -277,6 +278,13 @@ def page(title, body, nonce=''):
 {_navbar()}{body}{FOOTER}{script(nonce) if nonce else ''}</body></html>'''
 
 
+def _customers(iso, statuses, master, notice):
+    maps = cloud_customer_web.mappings()
+    actions = lambda r: cloud_customer_web.edit_button(*r, bucket=maps.get(r[0], {}).get(r[1], ''))  # noqa: E731
+    return (cloud_job_web.customers_section(iso, statuses, master, actions, cloud_customer_web.toolbar(iso, notice))
+            + cloud_customer_web.dialog(iso))
+
+
 def render(day, query='', nonce='', notice=None):
     """Render the full dashboard for a `datetime.date`."""
     iso = day.isoformat()
@@ -299,7 +307,7 @@ def render(day, query='', nonce='', notice=None):
 {_part('attention', _head('ต้องตามต่อ') + _attention(results, unchecked))}
 {_part('charts', _head('กราฟ วัน เดือน ปี', 'เลือกมุมมอง ช่วงเวลา และแหล่งข้อมูลได้ ทุกช่วงสิ้นสุดที่วันที่เลือกด้านบน') + _charts(day))}
 {_part('daily', _head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron') + _auto_tables(results, query))}
-{_part('customers', _head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก') + cloud_job_web.customers_section(iso, statuses, master))}
+{_part('customers', _head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก') + _customers(iso, statuses, master, notice))}
 {_part('records', _head('สรุปรายการบันทึก') + records)}
 <div class="no-print">{_head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') if manual else ''}{manual}
 {_head('ตั้งค่าเวลาตรวจและการแจ้งเตือน', 'ระบบตรวจ AWS / IDrive e2 เองตามเวลาที่กำหนด และแจ้งผลทาง Discord หรืออีเมล')}{cloud_settings_web.section(notice)}
@@ -355,6 +363,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/entry':
             cloud_job_web.handle_post(self, send_error_page)
+        elif path == '/customers':
+            cloud_customer_web.handle_post(self, send_error_page)
         elif path == '/settings':
             cloud_settings_web.handle_post(self, send_error_page)
         else:

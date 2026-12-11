@@ -77,11 +77,14 @@ def customers():
             WHERE active=1 ORDER BY service DESC, serial''').fetchall()
 
 
-def customers_section(day, statuses, master):
-    """Master-list table with each customer's status for `day`."""
+def customers_section(day, statuses, master, actions=None, toolbar=''):
+    """Master-list table with each customer's status for `day`.
+
+    `actions(row)` returns the HTML of the edit cell for one master row; `toolbar` goes above the tables.
+    """
     if not master:
-        return ('<section id="customers" class="panel"><h3>แฟ้มหลักลูกค้า</h3>'
-                '<p class="lead">ยังไม่ได้นำเข้าแฟ้มหลัก — ใช้ <code>cloud_customer_import.py</code> '
+        return (f'<section id="customers" class="panel">{toolbar}<h3>แฟ้มหลักลูกค้า</h3>'
+                '<p class="lead">ยังไม่มีลูกค้าในแฟ้มหลัก — กด “เพิ่มลูกค้า” หรือนำเข้าด้วย <code>cloud_customer_import.py</code> '
                 'กับไฟล์ CLOUD-SERVER.sql และ CLOUD-BACKUP.sql ตามขั้นตอนใน README</p></section>')
     tables = []
     for service, label in SERVICES.items():
@@ -94,12 +97,14 @@ def customers_section(day, statuses, master):
             rows.append(f'<tr data-status="{state}"><td>{h(serial)}</td><td>{h(accid)}</td>'
                         f'<td class="wrap-any">{h(company)}</td><td>{h(size) or "-"}</td>'
                         f'<td><span class="badge {cls}">{text}</span></td>'
-                        f'<td class="wrap-any">{h(" ".join(x for x in (add1, add2) if x))}</td></tr>')
+                        f'<td class="wrap-any">{h(" ".join(x for x in (add1, add2) if x))}</td>'
+                        + (f'<td class="no-print">{actions((svc, serial, accid, company, add1, add2, size))}</td>'
+                           if actions else '') + '</tr>')
         if rows:
             tables.append(f'''<div class="service-table"><h3>{label} <span class="count">({len(rows)} ราย)</span></h3>
-<div class="tablewrap"><table><thead><tr><th>Serial</th><th>รหัสบัญชี</th><th>ลูกค้า</th><th>ขนาด</th><th>สถานะวันนี้</th><th>ที่อยู่</th></tr></thead>
+<div class="tablewrap"><table><thead><tr><th>Serial</th><th>รหัสบัญชี</th><th>ลูกค้า</th><th>ขนาด</th><th>สถานะวันนี้</th><th>ที่อยู่</th>{'<th class="no-print"><span class="sr-only">จัดการ</span></th>' if actions else ''}</tr></thead>
 <tbody>{"".join(rows)}</tbody></table><p class="noresult" hidden>ไม่มีลูกค้าที่ตรงกับตัวกรอง</p></div></div>''')
-    return f'''<section id="customers" class="panel">
+    return f'''<section id="customers" class="panel">{toolbar}
 <div class="toolbar" data-filter-for="customer-tables"><label class="sr-only" for="cust-q">ค้นหาลูกค้า</label>
 <input type="search" id="cust-q" placeholder="ค้นหา Serial รหัสบัญชี หรือชื่อลูกค้า">
 <div class="pills" role="group" aria-label="กรองสถานะ"><button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button>

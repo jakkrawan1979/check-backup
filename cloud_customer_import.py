@@ -4,6 +4,7 @@
 
 - The service is taken from the table name in each dump (`cloud_server` or `cloud_backup`).
 - Only the `customers` table is written; job entries (including manual ones) are never touched.
+- Customers added, edited or deleted on the web page keep the web version.
 - A dump is the full master list for its service: serials in it are inserted/updated and marked
   active, serials missing from it are kept but marked inactive (so past records still show a name).
 - The row count in the dump's "N rows" comment must match what was parsed, and serials must be unique.
@@ -112,11 +113,12 @@ def import_files(database, *paths):
         db.executescript(SCHEMA)
         with db:
             for service, rows in parsed:
-                db.execute('UPDATE customers SET active=0 WHERE service=?', (service,))
+                # Rows added, edited or deleted on the web page (imported_at 'web ...') are left as they are.
+                db.execute("UPDATE customers SET active=0 WHERE service=? AND imported_at NOT LIKE 'web %'", (service,))
                 db.executemany('''INSERT INTO customers VALUES (?,?,?,?,?,?,?,1,?)
                     ON CONFLICT(service,serial) DO UPDATE SET accid=excluded.accid, company=excluded.company,
                     add_1=excluded.add_1, add_2=excluded.add_2, size=excluded.size, active=1,
-                    imported_at=excluded.imported_at''',
+                    imported_at=excluded.imported_at WHERE customers.imported_at NOT LIKE 'web %' ''',
                                [(service, r['SERIAL'], r['ACCID'], r['XCOMP'], r['ADD_1'], r['ADD_2'], r['SIZE'], now)
                                 for r in rows])
         for service, rows in parsed:

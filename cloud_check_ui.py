@@ -61,6 +61,34 @@ _JS = r'''
     }
   })();
 
+  /* Customer master list: add / edit / delete dialog */
+  (() => {
+    const dlg = $('#cust-dlg');
+    if (!dlg) return;
+    const f = $('form', dlg);
+    const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'bucket'];
+    const open = c => {
+      f.reset();
+      const edit = !!c;
+      c = c || {};
+      keys.forEach(k => { if (f.elements[k]) f.elements[k].value = c[k] !== undefined ? c[k] : (k === 'service' ? f.elements[k].value : ''); });
+      f.elements.orig_service.value = edit ? c.service : '';
+      f.elements.orig_serial.value = edit ? c.serial : '';
+      $('[data-cust-title]', dlg).textContent = edit ? 'แก้ไขลูกค้า ' + c.serial : 'เพิ่มลูกค้า';
+      $('[data-cust-delete]', dlg).hidden = !edit;
+      if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+      f.elements[edit ? 'company' : 'serial'].focus();
+    };
+    $$('[data-cust-add]').forEach(b => b.addEventListener('click', () => open(null)));
+    $$('[data-cust-edit]').forEach(b => b.addEventListener('click', () => {
+      try { open(JSON.parse(b.dataset.custEdit)); } catch (e) { open(null); }
+    }));
+    $('[data-cust-cancel]', dlg).addEventListener('click', () => dlg.close());
+    $('[data-cust-delete]', dlg).addEventListener('click', e => {
+      if (!window.confirm('ลบ ' + f.elements.orig_serial.value + ' ออกจากแฟ้มหลัก?\n(ประวัติผลตรวจยังอยู่ และกู้คืนได้ภายหลัง)')) e.preventDefault();
+    });
+  })();
+
   /* Period tabs (WAI-ARIA tabs pattern) */
   const tabs = $$('[role="tablist"] [role="tab"]');
   const select = tab => tabs.forEach(t => {

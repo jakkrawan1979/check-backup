@@ -1,0 +1,144 @@
+"""Editing the customer master list from the web page (add, edit, delete, restore, bucket mapping)."""
+import json
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from contextlib import closing
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+
+import cloud_check_web  # noqa: E402
+import cloud_customer_import  # noqa: E402
+import cloud_customer_web as ccw  # noqa: E402
+import cloud_job_web  # noqa: E402
+import cloud_settings  # noqa: E402
+from test_customer_import import dump  # noqa: E402
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def form(**fields):
+    return {k: [v] for k, v in fields.items()}
+
+
+class CustomerWebTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix='cloud-customers-test-'))
+        self.db = self.dir / 'jobs.sqlite3'
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript(cloud_customer_import.SCHEMA)
+            db.execute("INSERT INTO customers VALUES ('cloud-server','WA-TA-00','A1','Old Name','','','S',1,'2026-01-01')")
+        config = self.dir / 'auto_check.json'
+        config.write_text(json.dumps({'targets': {'cloud-server': {'buckets': {}}, 'cloud-backup': {}}}),
+                          encoding='utf-8')
+        self.patches = [mock.patch.object(cloud_job_web, 'DB', self.db),
+                        mock.patch.object(cloud_settings, 'CONFIG', config)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def rows(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            return db.execute('SELECT service,serial,company,active FROM customers ORDER BY service,serial').fetchall()
+
+    def buckets(self, service='cloud-server'):
+        return cloud_settings.load_config()['targets'][service].get('buckets')
+
+    def test_add_edit_delete_restore(self):
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='  New   Co ', bucket=''))
+        self.assertIn(('cloud-backup', 'NEW-1', 'New Co', 1), self.rows())
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'อยู่แล้ว'):
+            ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='Again'))
+        # edit: rename the serial and set a bucket for a name that does not match
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-01', company='New Name', bucket='cs.wak',
+                       orig_service='cloud-server', orig_serial='WA-TA-00'))
+        self.assertIn(('cloud-server', 'WA-TA-01', 'New Name', 1), self.rows())
+        self.assertNotIn('WA-TA-00', [r[1] for r in self.rows()])
+        self.assertEqual(self.buckets(), {'WA-TA-01': 'cs.wak'})
+        ccw.apply(form(action='delete', service='cloud-server', serial='WA-TA-01',
+                       orig_service='cloud-server', orig_serial='WA-TA-01'))
+        self.assertIn(('cloud-server', 'WA-TA-01', 'New Name', 0), self.rows())
+        self.assertEqual(ccw.deleted(), [('cloud-server', 'WA-TA-01', 'New Name')])
+        self.assertNotIn('WA-TA-01', [c[1] for c in cloud_job_web.customers()])
+        ccw.apply(form(action='restore', service='cloud-server', serial='WA-TA-01'))
+        self.assertIn(('cloud-server', 'WA-TA-01', 'New Name', 1), self.rows())
+        # clearing the bucket removes the mapping
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-01', company='New Name', bucket='',
+                       orig_service='cloud-server', orig_serial='WA-TA-01'))
+        self.assertEqual(self.buckets(), {})
+
+    def test_validation(self):
+        for fields, words in [(dict(serial='bad serial!', company='x'), 'Serial'),
+                              (dict(serial='OK-1', company=''), 'ชื่อลูกค้า'),
+                              (dict(serial='OK-1', company='x' * 201), 'ยาวเกิน'),
+                              (dict(serial='OK-1', company='x', bucket='Bad_Bucket'), 'Bucket'),
+                              (dict(serial='OK-1', company='x', service='other'), 'บริการ')]:
+            fields = {'action': 'save', 'service': 'cloud-server', **fields}
+            with self.assertRaisesRegex(cloud_settings.SettingsError, words):
+                ccw.apply(form(**fields))
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_reimport_keeps_web_changes(self):
+        ccw.apply(form(action='save', service='cloud-server', serial='WEB-1', company='Added on web'))
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Edited on web',
+                       orig_service='cloud-server', orig_serial='WA-TA-00'))
+        path = self.dir / 's.sql'
+        path.write_text(dump('cloud_server', [['WA-TA-00', 'A1', 'Dump Name', 'a', 'b', 'S'],
+                                              ['DUMP-1', 'A2', 'From dump', 'a', 'b', 'M']]), encoding='utf-8')
+        cloud_customer_import.import_files(self.db, path)
+        self.assertEqual(self.rows(), [('cloud-server', 'DUMP-1', 'From dump', 1),
+                                       ('cloud-server', 'WA-TA-00', 'Edited on web', 1),
+                                       ('cloud-server', 'WEB-1', 'Added on web', 1)])
+
+    def test_http_post_redirects_and_checks_token(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), cloud_check_web.Handler)
+        base = f'http://127.0.0.1:{server.server_address[1]}'
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        opener = urllib.request.build_opener(NoRedirect)
+
+        def post(fields, origin=base):
+            req = urllib.request.Request(base + '/customers', data=urllib.parse.urlencode(fields).encode(),
+                                         method='POST', headers={'Origin': origin})
+            try:
+                with opener.open(req) as r:
+                    return r.status, r.headers, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers, e.read().decode()
+        try:
+            ok = {'token': cloud_job_web.TOKEN, 'action': 'save', 'service': 'cloud-server', 'serial': 'H-1',
+                  'company': '<b>Co</b>', 'date': '2026-12-10'}
+            status, headers, _ = post(ok)
+            self.assertEqual(status, 303)
+            self.assertRegex(headers['Location'], r'^/\?date=2026-12-10&notice=[A-Za-z0-9_-]+#customers$')
+            with opener.open(base + headers['Location'].split('#')[0]) as r:
+                page = r.read().decode()
+            self.assertIn('เพิ่ม H-1', page)
+            self.assertIn('id="cust-dlg"', page)
+            self.assertIn('data-cust-edit=', page)
+            self.assertNotIn('<b>Co</b>', page)
+            self.assertEqual(post({**ok, 'serial': 'H-2', 'token': 'stale'})[0], 400)
+            self.assertEqual(post({**ok, 'serial': 'H-3'}, origin='https://evil.example')[0], 400)
+            self.assertNotIn('H-2', [r[1] for r in self.rows()])
+            self.assertNotIn('H-3', [r[1] for r in self.rows()])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -23,13 +23,32 @@ def _h(value):
     return escape(str(value or ''), quote=True)
 
 
-def _notice(text, ok):
+def _notice(text, ok, where='settings'):
     key = secrets.token_urlsafe(8)
     with _LOCK:
         if len(_NOTICES) > 50:
             _NOTICES.clear()
-        _NOTICES[key] = (text, ok)
+        _NOTICES[key] = (text, ok, where)
     return key
+
+
+def take_notice(key, where):
+    """Pop the message for `key` if it belongs to section `where`: (text, ok) or None."""
+    with _LOCK:
+        found = _NOTICES.get(key) if key else None
+        if not found or found[2] != where:
+            return None
+        del _NOTICES[key]
+    return found[:2]
+
+
+def notice_html(found):
+    if not found:
+        return ''
+    text, ok = found
+    return f'<p class="settings-msg {"ok" if ok else "bad"}" role="status">{_h(text).replace(chr(10), "<br>")}</p>'
+
+
 
 
 def _when(iso):
@@ -54,13 +73,7 @@ def section(notice=None):
     hook_set, pw_set = bool(env.get('DISCORD_WEBHOOK_URL')), bool(env.get('SMTP_PASSWORD'))
     nxt = cloud_settings.next_run(times, datetime.now(BKK))
     state = cloud_settings.read_state()
-    message = ''
-    with _LOCK:
-        found = _NOTICES.pop(notice, None) if notice else None
-    if found:
-        text, ok = found
-        message = (f'<p class="settings-msg {"ok" if ok else "bad"}" role="status">'
-                   f'{_h(text).replace(chr(10), "<br>")}</p>')
+    message = notice_html(take_notice(notice, 'settings'))
     time_inputs = ''.join(
         f'<input type="time" name="time" value="{_h(times[i]) if i < len(times) else ""}" '
         f'aria-label="เวลาตรวจที่ {i + 1}">' for i in range(cloud_settings.MAX_TIMES))
@@ -117,6 +130,9 @@ def _read_form(handler):
     if not secrets.compare_digest(data.get('token', [''])[0].encode(), cloud_job_web.TOKEN.encode()):
         raise cloud_settings.SettingsError('หน้านี้เปิดค้างไว้นานหรือเซิร์ฟเวอร์เพิ่งรีสตาร์ต — โหลดหน้าใหม่แล้วลองอีกครั้ง')
     return data
+
+
+read_form = _read_form
 
 
 def apply(data):
