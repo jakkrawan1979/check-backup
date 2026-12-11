@@ -45,8 +45,8 @@ user_systemctl() {
 }
 
 # Use the same history folder as the running web service, so the dashboard sees the results.
-DATA_DIR=$(user_systemctl show cloud-check-web -p Environment 2>/dev/null | tr ' ' '\n' | sed -n 's/^\(Environment=\)\{0,1\}CLOUD_CHECK_DATA_DIR=//p' | head -1)
-[ -n "$DATA_DIR" ] || DATA_DIR=$(systemctl show cloud-check-web -p Environment 2>/dev/null | tr ' ' '\n' | sed -n 's/^\(Environment=\)\{0,1\}CLOUD_CHECK_DATA_DIR=//p' | head -1)
+DATA_DIR=$(user_systemctl show cloud-check-web -p Environment 2>/dev/null | tr ' ' '\n' | sed -n 's/^\(Environment=\)\{0,1\}CLOUD_CHECK_DATA_DIR=//p' | head -1 || true)
+[ -n "$DATA_DIR" ] || DATA_DIR=$(systemctl show cloud-check-web -p Environment 2>/dev/null | tr ' ' '\n' | sed -n 's/^\(Environment=\)\{0,1\}CLOUD_CHECK_DATA_DIR=//p' | head -1 || true)
 DATA_DIR=${DATA_DIR:-$APP_DIR/history}
 say "History folder: $DATA_DIR"
 
@@ -61,12 +61,17 @@ fi
 CONFIG=$APP_DIR/auto_check.json
 if [ ! -f "$CONFIG" ]; then
   HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  # Read as the current user (the installer's temporary folder is private to root), write as the owner.
   if [ -f "$HERE/auto_check.example.json" ]; then
-    as_owner cp "$HERE/auto_check.example.json" "$CONFIG"
+    EXAMPLE=$(cat "$HERE/auto_check.example.json")
   else
-    as_owner curl -fsSL "https://raw.githubusercontent.com/jakkrawan1979/check-backup/$BRANCH/deploy/auto_check.example.json" -o "$CONFIG"
+    EXAMPLE=$(curl -fsSL "https://raw.githubusercontent.com/jakkrawan1979/check-backup/$BRANCH/deploy/auto_check.example.json")
   fi
+  printf '%s\n' "$EXAMPLE" | as_owner sh -c "cat > '$CONFIG'"
 fi
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); c["targets"]["cloud-server"]; c["targets"]["cloud-backup"]' "$CONFIG" 2>/dev/null \
+  || die "$CONFIG is not valid (JSON error or missing targets). Fix it, or delete it and run this script again to recreate it."
+if [ "$IS_ROOT" = 1 ]; then chown "$OWNER:$GROUP" "$CONFIG"; fi
 
 # 2. ask for buckets, Access Key and Token of AWS and IDrive e2 (Enter keeps the current value)
 ENV_FILE=$APP_DIR/auto-check.env
