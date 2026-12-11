@@ -1,0 +1,27 @@
+{
+  "max_age_hours": 26,
+  "targets": {
+    "cloud-server": {
+      "storage_label": "AWS S3",
+      "endpoint": "https://s3.ap-southeast-1.amazonaws.com",
+      "region": "ap-southeast-1",
+      "bucket": "CHANGE-ME-cloud-server-backups",
+      "url_style": "virtual",
+      "prefix": "{serial}/",
+      "prefixes": {},
+      "access_key_env": "AWS_ACCESS_KEY_ID",
+      "secret_key_env": "AWS_SECRET_ACCESS_KEY"
+    },
+    "cloud-backup": {
+      "storage_label": "IDrive e2",
+      "endpoint": "https://CHANGE-ME.idrivee2-00.com",
+      "region": "us-east-1",
+      "bucket": "CHANGE-ME-cloud-backup",
+      "url_style": "path",
+      "prefix": "{serial}/",
+      "prefixes": {},
+      "access_key_env": "IDRIVE_E2_ACCESS_KEY_ID",
+      "secret_key_env": "IDRIVE_E2_SECRET_ACCESS_KEY"
+    }
+  }
+}

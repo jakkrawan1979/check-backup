@@ -63,6 +63,9 @@ def ledger_statuses(day):
     return out
 
 
+SOURCES = {'manual': 'กรอกเอง', 'auto': 'อัตโนมัติ'}
+
+
 def customers():
     """Active customers from the master list: [(service, serial, accid, company, add_1, add_2, size)]."""
     if not DB.exists():
@@ -198,11 +201,11 @@ def render(day, query='', master=()):
             f'<td><span class="badge {"pass" if ok else "fail"}">{h(status)}</span></td><td>{h(reviewer)}</td>'
             f'<td>{h(storage)}</td><td>{h(bdate)} {h(btime[:5])}</td><td>{h(size or dbc)}</td>'
             f'<td class="wrap-any">{h(dbn)}</td><td>{h(ret)}</td>'
-            f'<td>{"กรอกเอง" if src == "manual" else "นำเข้า"}</td></tr>')
+            f'<td>{SOURCES.get(src, "นำเข้า")}</td></tr>')
     entry_rows = ''.join(entries)
     return f'''<section id="records" class="panel">
 <p class="note">นับตามวันที่บันทึก ไม่ใช่วันที่สำรองหรือวันที่ Cron รัน
-<span class="help"><button type="button" aria-describedby="date-tip" aria-label="คำอธิบายวันที่">?</button><span id="date-tip" role="tooltip">วันที่บันทึกใช้จัดกลุ่มรายวัน เดือน ปี ส่วนวันที่สำรองแสดงในรายละเอียดแต่ไม่ใช้จัดกลุ่ม ข้อมูลมาจากเอกสาร SQL เดิมและรายการที่กรอกเอง</span></span></p>
+<span class="help"><button type="button" aria-describedby="date-tip" aria-label="คำอธิบายวันที่">?</button><span id="date-tip" role="tooltip">วันที่บันทึกใช้จัดกลุ่มรายวัน เดือน ปี ส่วนวันที่สำรองแสดงในรายละเอียดแต่ไม่ใช้จัดกลุ่ม ข้อมูลมาจากเอกสาร SQL เดิม รายการที่กรอกเอง และผลตรวจอัตโนมัติ</span></span></p>
 <div class="pills" role="tablist" aria-label="ช่วงเวลาสรุป">{tabs}</div>{"".join(panels)}
 <h3>แยกตามวันในเดือน {day[:7]}</h3>
 <div class="tablewrap"><table><thead><tr><th>วันที่</th><th>บริการ</th><th>ผ่าน</th><th>ไม่ผ่าน</th><th>รวม</th></tr></thead>

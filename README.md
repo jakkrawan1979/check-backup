@@ -45,6 +45,48 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
   the count of customers not yet checked, and Serial suggestions with automatic customer names in the entry form.
 - The dumps contain customer names and addresses: keep them on the VM only, never commit them here.
 
+## Automatic check (ตรวจอัตโนมัติ: AWS S3 + IDrive e2)
+`cloud_auto_check.py` checks every active customer in the master list once a day and records the result itself.
+
+- **Where it looks**: Cloud-Server customers in an AWS S3 bucket, Cloud-Backup customers in an IDrive e2 bucket,
+  one folder per customer serial (`bucket/<SERIAL>/...`). A customer whose folder is named differently can be
+  mapped in `prefixes` (`{"SERIAL": "other/folder/"}`).
+- **Pass rule**: the newest file in the folder is less than `max_age_hours` (26) old and larger than 0 bytes.
+  Otherwise ไม่ผ่าน, with the reason (ไม่พบไฟล์สำรอง / ไฟล์ล่าสุดเก่ากว่า … / ไฟล์มีขนาด 0 ไบต์ / ตรวจไม่ได้).
+- **Where results go**: the daily auto-check history (same files the dashboard already shows) **and** the ledger,
+  as rows with ผู้ตรวจ `ระบบอัตโนมัติ` and ที่มา `อัตโนมัติ`. Re-running on the same day replaces that day's automatic
+  rows; manual rows are never touched. If no customer could be checked (wrong key, bucket or endpoint) the day is
+  marked "ข้อมูลไม่ครบ" with the error and no ledger rows are written.
+- Standard library only (S3 Signature V4 implemented in the file, verified against AWS's published examples).
+
+### Keys (read-only)
+- **AWS**: an IAM user with only `s3:ListBucket` on the Cloud-Server bucket, e.g.
+  `{"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::BUCKET"}`.
+- **IDrive e2**: an access key limited to the Cloud-Backup bucket with read-only permission; the endpoint is shown
+  next to the bucket's region in the e2 console (e.g. `https://xxxx.idrivee2-NN.com`).
+- Keys live only on the VM in `auto-check.env` (mode 600). Never put them in `auto_check.json`, the repository or chat.
+
+### Set up on the VM
+After `install.sh` (which now also installs `cloud_auto_check.py`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/setup-auto-check.sh -o setup-auto-check.sh
+bash setup-auto-check.sh
+```
+
+It creates `auto_check.json` (edit bucket names, region, IDrive e2 endpoint) and `auto-check.env` (fill in keys),
+installs a systemd user timer that runs daily at 06:15 Asia/Bangkok (catches up after downtime), and does a dry run
+once keys are present. Run it again after editing; it never overwrites your config or keys. Manual commands:
+
+```bash
+cd /home/deploy/cloud-check && set -a && . ./auto-check.env && set +a
+python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3 --dry-run     # print only
+python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3               # record results
+```
+
+If an older Cron job also writes the daily check files, the setup script lists it; disable it once the automatic
+check works, otherwise the two overwrite each other.
+
 ## Files
 - `cloud_check_web.py` — HTTP server, routes, dashboard page, error pages, security headers.
 - `cloud_check_style.py` — CSS (light/dark, responsive, print).
@@ -54,6 +96,7 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
 - `cloud_customer_import.py` — import the customer master dumps into the `customers` table.
 - `cloud_job_import.py` — import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
 - `cloud_check_history.py` — automatic daily JSON history writer/reader (used by the Cron scripts).
+- `cloud_auto_check.py` — automatic check against AWS S3 / IDrive e2 (see above); `deploy/setup-auto-check.sh`, `deploy/auto_check.example.json`.
 - `cloud-check-web.service` — example user-level systemd unit.
 
 ## Run locally with demo data
