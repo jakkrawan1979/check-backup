@@ -6,7 +6,8 @@
 #
 # What it does (safe to run again; Enter keeps every current value)
 #   1. Creates $APP_DIR/auto_check.json from the example if it does not exist.
-#   2. Asks for the AWS S3 bucket/region and the IDrive e2 endpoint/region/bucket, and for each of them
+#   2. Asks for the AWS S3 region and the IDrive e2 endpoint/region (no bucket names: all buckets the key
+#      can see are matched to customers by serial automatically), and for each of them
 #      the Access Key ID, Secret Access Key and (optional) session Token. Keys are typed hidden and saved
 #      only to $APP_DIR/auto-check.env (mode 600). For a non-interactive install, export the variables
 #      AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, IDRIVE_E2_ACCESS_KEY_ID,
@@ -73,7 +74,7 @@ python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); c["targets"]["cloud
   || die "$CONFIG is not valid (JSON error or missing targets). Fix it, or delete it and run this script again to recreate it."
 if [ "$IS_ROOT" = 1 ]; then chown "$OWNER:$GROUP" "$CONFIG"; fi
 
-# 2. ask for buckets, Access Key and Token of AWS and IDrive e2 (Enter keeps the current value)
+# 2. ask for region/endpoint, Access Key and Token of AWS and IDrive e2 (Enter keeps the current value)
 ENV_FILE=$APP_DIR/auto-check.env
 KEYS=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
       IDRIVE_E2_ACCESS_KEY_ID IDRIVE_E2_SECRET_ACCESS_KEY IDRIVE_E2_SESSION_TOKEN)
@@ -103,7 +104,6 @@ if [ "$TTY" = 1 ]; then
   say "ตั้งค่าการเชื่อมต่อ (กด Enter = ใช้ค่าเดิม, พิมพ์ - = ล้างค่า, คีย์ลับจะไม่แสดงขณะพิมพ์)"
 fi
 [ "$TTY" = 1 ] && echo && echo "--- AWS S3 (Cloud-Server) ---"
-ask S_BUCKET "S3 bucket" "$(cfg cloud-server bucket | sed 's/^CHANGE-ME.*//')"
 ask S_REGION "Region" "$(cfg cloud-server region)"
 ask K1 "AWS Access Key ID" "${VAL[AWS_ACCESS_KEY_ID]}" s
 ask K2 "AWS Secret Access Key" "${VAL[AWS_SECRET_ACCESS_KEY]}" s
@@ -111,7 +111,6 @@ ask K3 "AWS Session Token (ถ้าไม่มีกด Enter)" "${VAL[AWS_SES
 [ "$TTY" = 1 ] && echo && echo "--- IDrive e2 (Cloud-Backup) ---"
 ask B_ENDPOINT "IDrive e2 endpoint (เช่น https://xxxx.idrivee2-12.com)" "$(cfg cloud-backup endpoint | sed 's/.*CHANGE-ME.*//')"
 ask B_REGION "Region" "$(cfg cloud-backup region)"
-ask B_BUCKET "e2 bucket" "$(cfg cloud-backup bucket | sed 's/^CHANGE-ME.*//')"
 ask K4 "IDrive e2 Access Key ID" "${VAL[IDRIVE_E2_ACCESS_KEY_ID]}" s
 ask K5 "IDrive e2 Secret Access Key" "${VAL[IDRIVE_E2_SECRET_ACCESS_KEY]}" s
 ask K6 "IDrive e2 Token (ถ้าไม่มีกด Enter)" "${VAL[IDRIVE_E2_SESSION_TOKEN]}" s
@@ -119,16 +118,19 @@ ask K6 "IDrive e2 Token (ถ้าไม่มีกด Enter)" "${VAL[IDRIVE_E2
 for v in "$K1" "$K2" "$K3" "$K4" "$K5" "$K6"; do [ -z "$v" ] || ok_key "$v" || die "a key contains characters that are not allowed"; done
 
 # Non-secret settings into auto_check.json (values passed on stdin, not on the command line)
-printf '%s\n' "$S_BUCKET" "$S_REGION" "$B_ENDPOINT" "$B_REGION" "$B_BUCKET" | as_owner python3 -c '
+printf '%s\n' "$S_REGION" "$B_ENDPOINT" "$B_REGION" | as_owner python3 -c '
 import json, sys
 path = sys.argv[1]
-s_bucket, s_region, b_endpoint, b_region, b_bucket = [l.rstrip("\n") for l in sys.stdin.readlines()[:5]]
+s_region, b_endpoint, b_region = [l.rstrip("\n") for l in sys.stdin.readlines()[:3]]
 c = json.load(open(path))
 s, b = c["targets"]["cloud-server"], c["targets"]["cloud-backup"]
-for t, k, v in ((s, "bucket", s_bucket), (s, "region", s_region), (b, "endpoint", b_endpoint),
-                (b, "region", b_region), (b, "bucket", b_bucket)):
+for t, k, v in ((s, "region", s_region), (b, "endpoint", b_endpoint), (b, "region", b_region)):
     if v:
         t[k] = v
+for t in (s, b):              # buckets are discovered automatically; keep only the exceptions map
+    for k in ("bucket", "prefix", "prefixes"):
+        t.pop(k, None)
+    t.setdefault("buckets", {})
 if s_region and "amazonaws.com" in s.get("endpoint", ""):
     s["endpoint"] = f"https://s3.{s_region}.amazonaws.com"
 for t, n in ((s, "AWS_SESSION_TOKEN"), (b, "IDRIVE_E2_SESSION_TOKEN")):

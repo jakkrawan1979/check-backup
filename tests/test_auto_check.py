@@ -26,23 +26,33 @@ def iso(dt):
     return dt.strftime('%Y-%m-%dT%H:%M:%S.000Z')
 
 
-# bucket contents: key -> (size, last modified)
-OBJECTS = {
-    'T-OK/': (0, NOW - timedelta(hours=1)),                       # folder placeholder, ignored
-    'T-OK/db-old.bak': (100, NOW - timedelta(days=3)),
-    'T-OK/db-new.bak': (5 * 1024 ** 2, NOW - timedelta(hours=5)),
-    'T-OLD/db.bak': (100, NOW - timedelta(days=3)),
-    'T-ZERO/db.bak': (0, NOW - timedelta(hours=2)),
-    'custom/path/T-OVR.bak': (2048, NOW - timedelta(hours=3)),
+# bucket -> {key: (size, last modified)}
+BUCKETS = {
+    # one bucket per customer, serial in the name (with or without the dash)
+    'bk-12-3456-daily': {
+        'db-old.bak': (100, NOW - timedelta(days=3)),
+        'db-new.bak': (5 * 1024 ** 2, NOW - timedelta(hours=5)),
+        'logs/': (0, NOW - timedelta(hours=1)),                     # folder placeholder, ignored
+    },
+    'cloud123457': {'db.bak': (100, NOW - timedelta(days=3))},
+    'd-1000-files': {'db.bak': (0, NOW - timedelta(hours=2))},
+    # a shared bucket with one folder per customer
+    'shared-backups': {
+        '12-3459/db.bak': (2048, NOW - timedelta(hours=3)),
+        '12-3460_company/a.bak': (10, NOW - timedelta(hours=1)),
+        'other/x.bak': (1, NOW),
+    },
+    # bucket in another region (answers with a redirect unless signed for eu-west-1)
+    'far-12-3461': {**{f'part-{i:04d}': (10, NOW - timedelta(hours=30)) for i in range(2500)},
+                    'part-9999': (10, NOW - timedelta(hours=2))},
+    # manual mapping target, and buckets nobody uses
+    'odd-name': {'sub/x.bak': (4096, NOW - timedelta(hours=4))},
+    'unrelated-1': {}, 'logs-123456789': {},
 }
-for i in range(2500):                                              # forces 3 pages
-    OBJECTS[f'T-MANY/part-{i:04d}'] = (10, NOW - timedelta(hours=30))
-OBJECTS['T-MANY/part-9999'] = (10, NOW - timedelta(hours=2))
+REGIONS = {'far-12-3461': 'eu-west-1'}
 
 
 class FakeS3(BaseHTTPRequestHandler):
-    bucket = 'cust-bucket'
-    requests = []
     required_token = None
 
     def log_message(self, *args):
@@ -50,35 +60,54 @@ class FakeS3(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parts = urllib.parse.urlsplit(self.path)
+        auth = self.headers.get('Authorization', '')
+        region = auth.split('Credential=')[1].split('/')[2] if 'Credential=' in auth else ''
         url = f'http://{self.headers["Host"]}{self.path}'
-        expected = cac.sign('GET', url, 'us-east-1', KEY, SECRET,
+        expected = cac.sign('GET', url, region, KEY, SECRET,
                             datetime.strptime(self.headers['x-amz-date'], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc),
                             session_token=self.headers.get('x-amz-security-token'))
-        FakeS3.requests.append(self.path)
+        if auth != expected['Authorization']:
+            return self.reply(403, '<Error><Code>SignatureDoesNotMatch</Code></Error>')
         if FakeS3.required_token and self.headers.get('x-amz-security-token') != FakeS3.required_token:
             return self.reply(403, '<Error><Code>InvalidToken</Code></Error>')
-        if self.headers.get('Authorization') != expected['Authorization']:
-            return self.reply(403, '<Error><Code>SignatureDoesNotMatch</Code></Error>')
-        if parts.path != f'/{self.bucket}':
+        if parts.path == '/':
+            names = ''.join(f'<Bucket><Name>{b}</Name></Bucket>' for b in BUCKETS)
+            return self.reply(200, f'<ListAllMyBucketsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                                   f'<Buckets>{names}</Buckets></ListAllMyBucketsResult>')
+        bucket = urllib.parse.unquote(parts.path.strip('/'))
+        if bucket not in BUCKETS:
             return self.reply(404, '<Error><Code>NoSuchBucket</Code></Error>')
+        home = REGIONS.get(bucket, 'us-east-1')
+        if region != home:
+            return self.reply(301, '<Error><Code>PermanentRedirect</Code></Error>', {'x-amz-bucket-region': home})
         q = dict(urllib.parse.parse_qsl(parts.query))
-        prefix, start = q.get('prefix', ''), int(q.get('continuation-token', '0'))
-        keys = sorted(k for k in OBJECTS if k.startswith(prefix))
-        page = keys[start:start + 1000]
-        more = start + 1000 < len(keys)
-        body = ''.join(f'<Contents><Key>{k}</Key><LastModified>{iso(OBJECTS[k][1])}</LastModified>'
-                       f'<Size>{OBJECTS[k][0]}</Size></Contents>' for k in page)
+        prefix, start, delim = q.get('prefix', ''), int(q.get('continuation-token', '0')), q.get('delimiter')
+        objects = BUCKETS[bucket]
+        if delim:
+            tops = sorted({k.split('/')[0] + '/' for k in objects if '/' in k})
+            body = ''.join(f'<CommonPrefixes><Prefix>{t}</Prefix></CommonPrefixes>' for t in tops)
+            return self.reply(200, f'<ListBucketResult><IsTruncated>false</IsTruncated>{body}</ListBucketResult>')
+        keys = sorted(k for k in objects if k.startswith(prefix))
+        page, more = keys[start:start + 1000], start + 1000 < len(keys)
+        body = ''.join(f'<Contents><Key>{k}</Key><LastModified>{iso(objects[k][1])}</LastModified>'
+                       f'<Size>{objects[k][0]}</Size></Contents>' for k in page)
         token = f'<NextContinuationToken>{start + 1000}</NextContinuationToken>' if more else ''
         self.reply(200, f'<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
                         f'<IsTruncated>{"true" if more else "false"}</IsTruncated>{token}{body}</ListBucketResult>')
 
-    def reply(self, code, text):
+    def reply(self, code, text, headers=None):
         data = text.encode()
         self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header('Content-Type', 'application/xml')
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+
+CUSTOMERS = [('12-3456', 1), ('12-3457', 1), ('D-1000', 1), ('12-3459', 1), ('12-3460', 1), ('12-3461', 1),
+             ('12-3462', 1), ('ODD-1', 1), ('12-3499', 0)]
 
 
 class AutoCheckTest(unittest.TestCase):
@@ -102,17 +131,16 @@ class AutoCheckTest(unittest.TestCase):
             db.executescript(cloud_job_import.SCHEMA)
             db.execute('''CREATE TABLE customers (service TEXT, serial TEXT, accid TEXT, company TEXT, add_1 TEXT,
                 add_2 TEXT, size TEXT, active INTEGER, imported_at TEXT, PRIMARY KEY (service, serial))''')
-            for serial, active in (('T-OK', 1), ('T-OLD', 1), ('T-ZERO', 1), ('T-NONE', 1), ('T-MANY', 1),
-                                   ('T-OVR', 1), ('T-GONE', 0)):
+            for serial, active in CUSTOMERS:
                 db.execute('INSERT INTO customers VALUES (?,?,?,?,?,?,?,?,?)',
                            ('cloud-backup', serial, '', f'บริษัท {serial}', '', '', '', active, ''))
             # a manual entry for the same day must survive
             db.execute('INSERT INTO job_entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       ('cloud-backup', 'manual-1', DAY, 'T-OK', 'บริษัท T-OK', 'ผ่าน', 'คน', 'คน', 'x',
+                       ('cloud-backup', 'manual-1', DAY, '12-3456', 'บริษัท 12-3456', 'ผ่าน', 'คน', 'คน', 'x',
                         DAY, '01:00:00', '', '', '', '', 'manual'))
         self.config = {'targets': {'cloud-backup': {
-            'endpoint': self.endpoint, 'region': 'us-east-1', 'bucket': 'cust-bucket', 'url_style': 'path',
-            'prefix': '{serial}/', 'prefixes': {'T-OVR': 'custom/path/T-OVR'}, 'storage_label': 'IDrive e2',
+            'endpoint': self.endpoint, 'region': 'us-east-1', 'url_style': 'path',
+            'buckets': {'ODD-1': 'odd-name/sub/'}, 'storage_label': 'IDrive e2',
             'access_key_env': 'E2_KEY', 'secret_key_env': 'E2_SECRET'}}}
         self.env = {'E2_KEY': KEY, 'E2_SECRET': SECRET}
 
@@ -125,23 +153,43 @@ class AutoCheckTest(unittest.TestCase):
                        out=out, **kw)
         return code, out.getvalue()
 
-    def test_judges_each_customer(self):
+    def history(self):
+        return json.loads((self.dir / 'history' / f'{DAY}-cloud-backup.json').read_text())
+
+    def test_finds_buckets_and_judges_each_customer(self):
         code, out = self.run_check()
         self.assertEqual(code, 1)
-        doc = json.loads((self.dir / 'history' / f'{DAY}-cloud-backup.json').read_text())
+        doc = self.history()
         self.assertEqual(doc['state'], 'complete')
         rows = {r['serial']: r for r in doc['rows']}
-        self.assertNotIn('T-GONE', rows)                       # inactive customers are skipped
-        self.assertEqual(rows['T-OK']['status'], 'pass')
-        self.assertIn('5.0 MB', rows['T-OK']['detail'])       # newest file, not the old one
-        self.assertIn('2026-12-11 02:00', rows['T-OK']['detail'])   # shown in Bangkok time
-        self.assertEqual(rows['T-OLD']['reason'], 'ไฟล์ล่าสุดเก่ากว่า 3 วัน (2026-12-08 07:00)')
-        self.assertIn('0 ไบต์', rows['T-ZERO']['reason'])
-        self.assertEqual(rows['T-NONE']['reason'], 'ไม่พบไฟล์สำรอง')
-        self.assertEqual(rows['T-MANY']['status'], 'pass')    # newest object sits on the 3rd page
-        self.assertEqual(rows['T-OVR']['status'], 'pass')     # per-customer prefix override
-        self.assertEqual((doc['passed'], doc['failed']), (3, 3))
-        self.assertIn('✗ T-OLD', out)
+        self.assertNotIn('12-3499', rows)                       # inactive customers are skipped
+        # bucket named after the serial; newest file wins, shown in Bangkok time with the bucket
+        self.assertEqual(rows['12-3456']['status'], 'pass')
+        self.assertEqual(rows['12-3456']['detail'], '5.0 MB · 2026-12-11 02:00 · bk-12-3456-daily')
+        # serial without the dash inside the bucket name; old file fails
+        self.assertEqual(rows['12-3457']['reason'], 'ไฟล์ล่าสุดเก่ากว่า 3 วัน (2026-12-08 07:00 · cloud123457)')
+        self.assertIn('0 ไบต์', rows['D-1000']['reason'])
+        # folder per customer in a shared bucket (exact folder and folder with a suffix)
+        self.assertEqual(rows['12-3459']['status'], 'pass')
+        self.assertIn('shared-backups', rows['12-3459']['detail'])
+        self.assertEqual(rows['12-3460']['status'], 'pass')
+        # bucket in another region: redirect followed; newest object sits on the 3rd page
+        self.assertEqual(rows['12-3461']['status'], 'pass')
+        self.assertIn('far-12-3461', rows['12-3461']['detail'])
+        # manual mapping in the config
+        self.assertEqual(rows['ODD-1']['status'], 'pass')
+        self.assertEqual(rows['12-3462']['reason'], 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้')
+        self.assertEqual((doc['passed'], doc['failed']), (5, 3))
+        # longer number must not match (logs-123456789), unused buckets are listed
+        self.assertIn('bucket ที่ไม่ตรงกับลูกค้าใด (2): unrelated-1, logs-123456789', out)
+        self.assertIn('✗ 12-3462', out)
+
+    def test_serial_pattern(self):
+        pat = cac.serial_pattern('12-3456')
+        for name in ('12-3456', 'bk-12-3456-daily', 'cloud123456', 'x.12.3456', '12-3456backup'):
+            self.assertTrue(pat.search(name), name)
+        for name in ('112-3456', '12-34567', 'logs-123456789', '12-345'):
+            self.assertFalse(pat.search(name), name)
 
     def test_ledger_rows_replace_on_rerun_and_keep_manual(self):
         self.run_check()
@@ -150,11 +198,13 @@ class AutoCheckTest(unittest.TestCase):
             auto = db.execute("SELECT serial,status,reviewer,storage,backup_date,db_count FROM job_entries "
                               "WHERE source='auto' ORDER BY serial").fetchall()
             manual = db.execute("SELECT count(*) FROM job_entries WHERE source='manual'").fetchone()[0]
-        self.assertEqual(len(auto), 6)
+        self.assertEqual(len(auto), 8)
         self.assertEqual(manual, 1)
-        ok = [r for r in auto if r[0] == 'T-OK'][0]
-        self.assertEqual(ok[1:], ('ผ่าน', 'ระบบอัตโนมัติ', 'IDrive e2', '2026-12-11', '5.0 MB'))
-        self.assertEqual([r for r in auto if r[0] == 'T-NONE'][0][1], 'ไม่ผ่าน')
+        ok = [r for r in auto if r[0] == '12-3456'][0]
+        self.assertEqual(ok[1:], ('ผ่าน', 'ระบบอัตโนมัติ', 'IDrive e2: bk-12-3456-daily', '2026-12-11', '5.0 MB'))
+        missing = [r for r in auto if r[0] == '12-3462'][0]
+        self.assertEqual(missing[1], 'ไม่ผ่าน')
+        self.assertEqual(missing[3], 'IDrive e2')
 
     def test_dry_run_writes_nothing(self):
         self.run_check(dry_run=True)
@@ -165,9 +215,10 @@ class AutoCheckTest(unittest.TestCase):
     def test_wrong_secret_marks_service_incomplete_without_ledger_rows(self):
         code, out = self.run_check(environ={'E2_KEY': KEY, 'E2_SECRET': 'nope'})
         self.assertEqual(code, 1)
-        doc = json.loads((self.dir / 'history' / f'{DAY}-cloud-backup.json').read_text())
+        doc = self.history()
         self.assertEqual(doc['state'], 'incomplete')
         self.assertIn('SignatureDoesNotMatch', doc['error'])
+        self.assertIn('อ่านรายชื่อ bucket ไม่ได้', doc['error'])
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM job_entries WHERE source='auto'").fetchone()[0], 0)
 
@@ -176,7 +227,7 @@ class AutoCheckTest(unittest.TestCase):
         try:
             self.config['targets']['cloud-backup']['session_token_env'] = 'E2_TOKEN'
             _, out = self.run_check(environ=dict(self.env, E2_TOKEN='SESSION/TOKEN+abc='), dry_run=True)
-            self.assertIn('cloud-backup: 3/6 ผ่าน', out)
+            self.assertIn('cloud-backup: 5/8 ผ่าน', out)
             _, out = self.run_check(environ=dict(self.env, E2_TOKEN='expired'), dry_run=True)
             self.assertIn('InvalidToken', out)
         finally:
@@ -184,7 +235,7 @@ class AutoCheckTest(unittest.TestCase):
 
     def test_unconfigured_target_is_skipped(self):
         path = self.dir / 'c.json'
-        placeholder = dict(self.config['targets']['cloud-backup'], bucket='CHANGE-ME-x')
+        placeholder = dict(self.config['targets']['cloud-backup'], endpoint='https://CHANGE-ME.example')
         path.write_text(json.dumps({'targets': {'cloud-backup': self.config['targets']['cloud-backup'],
                                                 'cloud-server': placeholder}}))
         self.assertEqual(list(cac.load_config(path)['targets']), ['cloud-backup'])
@@ -193,8 +244,8 @@ class AutoCheckTest(unittest.TestCase):
             cac.load_config(path)
 
     def test_missing_keys_reported(self):
-        code, out = self.run_check(environ={})
-        doc = json.loads((self.dir / 'history' / f'{DAY}-cloud-backup.json').read_text())
+        self.run_check(environ={})
+        doc = self.history()
         self.assertEqual(doc['state'], 'incomplete')
         self.assertIn('E2_KEY', doc['error'])
 
@@ -206,13 +257,20 @@ class AutoCheckTest(unittest.TestCase):
         self.assertTrue(headers['Authorization'].endswith(
             'Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7'))
 
+    def test_aws_bucket_urls_follow_region(self):
+        client = cac.Client('https://s3.ap-southeast-1.amazonaws.com', 'ap-southeast-1', 'k', 's')
+        self.assertEqual(client._bucket_base('my-bkt'), ('https://my-bkt.s3.ap-southeast-1.amazonaws.com/', 'ap-southeast-1'))
+        client.regions['my-bkt'] = 'us-west-2'
+        self.assertEqual(client._bucket_base('my-bkt')[0], 'https://my-bkt.s3.us-west-2.amazonaws.com/')
+        self.assertEqual(client._bucket_base('dotted.name')[0], 'https://s3.ap-southeast-1.amazonaws.com/dotted.name')
+
     def test_config_validation(self):
         path = self.dir / 'c.json'
         path.write_text(json.dumps({'targets': {'cloud-backup': {'endpoint': 'x'}}}))
         with self.assertRaises(SystemExit):
             cac.load_config(path)
         path.write_text(json.dumps({'targets': {'cloud-backup': dict(self.config['targets']['cloud-backup'],
-                                                                     prefix='fixed/')}}))
+                                                                     buckets=['x'])}}))
         with self.assertRaises(SystemExit):
             cac.load_config(path)
 

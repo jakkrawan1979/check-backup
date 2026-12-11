@@ -1,28 +1,30 @@
 """Automatic daily backup check against S3-compatible storage (AWS S3 and IDrive e2).
 
-For every active customer in the master list (``customers`` table) the newest object under the
-customer's prefix is found with ListObjectsV2. A customer passes when that object is newer than
-``max_age_hours`` (default 26) and is not empty. Results go to:
+No bucket names are configured: all buckets the key can see are listed (ListBuckets) and matched to the
+active customers of the master list (``customers`` table):
 
-* the daily auto-check history (``cloud_check_history.save``) the dashboard reads, and
-* the ledger (``job_entries``) as rows with source ``auto`` and reviewer ``ระบบอัตโนมัติ``;
-  re-running on the same day replaces that day's automatic rows, never manual ones.
+1. ``buckets`` in the config, for exceptions (serial -> "bucket" or "bucket/folder");
+2. a bucket whose name contains the serial ('12-3456' matches '12-3456-backup' or 'cloud123456');
+3. otherwise a top-level folder named after the serial in a bucket that matched nobody by name.
 
-Standard library only: requests are signed with AWS Signature Version 4 here.
+The newest object found for a customer must be newer than ``max_age_hours`` (default 26) and not empty.
+Results go to the daily auto-check history (``cloud_check_history.save``) the dashboard reads, and to the
+ledger (``job_entries``) as rows with source ``auto`` and reviewer ``ระบบอัตโนมัติ``; re-running on the
+same day replaces that day's automatic rows, never manual ones. Customers with no bucket, and buckets that
+matched no customer, are printed so the mapping can be fixed.
+
+Standard library only: requests are signed with AWS Signature Version 4 here. Keys (access key, secret
+key, optional session token) are read from environment variables named in the config, never from the file.
 
 Usage:
     python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3 [--dry-run] [--service cloud-server]
-
-Configuration (JSON, no secrets) names, per service, the endpoint, region, bucket, prefix template and
-the *names* of the environment variables that hold the access key, secret key and the optional
-session token (temporary credentials). Keys are read from the environment
-only (e.g. a systemd EnvironmentFile with mode 600), never from the config file.
 """
 import argparse
 import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import sys
 import urllib.error
@@ -93,52 +95,122 @@ def sign(method, url, region, access_key, secret_key, now, service='s3', headers
 
 # ---------------------------------------------------------------- S3 listing
 
-class Bucket:
-    """Minimal ListObjectsV2 client for one bucket on an S3-compatible endpoint."""
+class Redirect(Exception):
+    """AWS answered that the bucket lives in another region."""
 
-    def __init__(self, endpoint, region, bucket, access_key, secret_key, url_style='virtual', opener=None,
+    def __init__(self, region):
+        super().__init__(region)
+        self.region = region
+
+
+class Client:
+    """Minimal S3 client: ListBuckets plus ListObjectsV2 on any bucket of the account.
+
+    Buckets are found automatically, so the config needs no bucket names. On AWS, a bucket in another
+    region is detected from the redirect answer and retried against that region's endpoint.
+    """
+
+    def __init__(self, endpoint, region, access_key, secret_key, url_style='virtual', opener=None,
                  session_token=None):
         endpoint = endpoint.rstrip('/')
         if not endpoint.startswith(('https://', 'http://')):
             endpoint = 'https://' + endpoint
         parts = urllib.parse.urlsplit(endpoint)
-        if url_style == 'virtual':
-            self.base = f'{parts.scheme}://{bucket}.{parts.netloc}/'
-        else:
-            self.base = f'{parts.scheme}://{parts.netloc}/{_quote(bucket)}'
-        self.region, self.access_key, self.secret_key = region, access_key, secret_key
+        self.scheme, self.host = parts.scheme, parts.netloc
+        self.aws = self.host.endswith('amazonaws.com')
+        self.region, self.url_style = region, url_style
+        self.access_key, self.secret_key = access_key, secret_key
         self.session_token = session_token or None
         self.open = opener or urllib.request.urlopen
+        self.regions = {}                      # bucket -> region learnt from redirects
 
-    def _get(self, params):
-        url = self.base + '?' + urllib.parse.urlencode(sorted(params.items()), quote_via=urllib.parse.quote)
-        headers = sign('GET', url, self.region, self.access_key, self.secret_key, datetime.now(timezone.utc),
+    def _host_for(self, region):
+        return f's3.{region}.amazonaws.com' if self.aws else self.host
+
+    def _bucket_base(self, bucket):
+        region = self.regions.get(bucket, self.region)
+        host = self._host_for(region)
+        if self.url_style == 'virtual' and '.' not in bucket:
+            return f'{self.scheme}://{bucket}.{host}/', region
+        return f'{self.scheme}://{host}/{_quote(bucket)}', region
+
+    def _get(self, base, region, params):
+        url = base + ('?' + urllib.parse.urlencode(sorted(params.items()), quote_via=urllib.parse.quote) if params else '')
+        headers = sign('GET', url, region, self.access_key, self.secret_key, datetime.now(timezone.utc),
                        session_token=self.session_token)
         try:
             with self.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
-            code = ''
+            code, where = '', exc.headers.get('x-amz-bucket-region') if exc.headers else None
             try:
-                code = ET.fromstring(exc.read()).findtext('Code') or ''
+                doc = ET.fromstring(exc.read())
+                code, where = doc.findtext('Code') or '', where or doc.findtext('Region')
             except ET.ParseError:
                 pass
+            if where and where != region and exc.code in (301, 307, 400):
+                raise Redirect(where) from None
             raise CheckError(f'HTTP {exc.code} {code}'.strip()) from None
         except (urllib.error.URLError, OSError) as exc:
             raise CheckError(f'เชื่อมต่อไม่ได้ ({getattr(exc, "reason", exc)})') from None
 
-    def newest(self, prefix):
-        """(key, size, last_modified UTC datetime, object count) of the newest object, or None."""
-        best, count, token = None, 0, None
-        for _ in range(MAX_PAGES):
-            params = {'list-type': '2', 'prefix': prefix, 'max-keys': '1000'}
-            if token:
-                params['continuation-token'] = token
+    def _bucket_get(self, bucket, params):
+        for _ in range(2):
+            base, region = self._bucket_base(bucket)
             try:
-                root = ET.fromstring(self._get(params))
-            except ET.ParseError:
-                raise CheckError('คำตอบจาก storage อ่านไม่ได้') from None
-            ns = S3_NS if root.tag.startswith(S3_NS) else ''
+                return self._xml(self._get(base, region, params))
+            except Redirect as moved:
+                self.regions[bucket] = moved.region
+        raise CheckError('bucket ย้าย region ซ้ำ')
+
+    @staticmethod
+    def _xml(data):
+        try:
+            root = ET.fromstring(data)
+        except ET.ParseError:
+            raise CheckError('คำตอบจาก storage อ่านไม่ได้') from None
+        return root, (S3_NS if root.tag.startswith(S3_NS) else '')
+
+    def list_buckets(self):
+        names, token = [], None
+        for _ in range(MAX_PAGES):
+            params = {'continuation-token': token} if token else {}
+            try:
+                root, ns = self._xml(self._get(f'{self.scheme}://{self._host_for(self.region)}/', self.region, params))
+            except Redirect:
+                raise CheckError('region ไม่ถูกต้อง') from None
+            names += [b.findtext(f'{ns}Name') for b in root.iter(f'{ns}Bucket') if b.findtext(f'{ns}Name')]
+            token = root.findtext(f'{ns}ContinuationToken')
+            if not token:
+                return names
+        raise CheckError('มี bucket มากเกินไป')
+
+    def _pages(self, bucket, params):
+        token = None
+        for _ in range(MAX_PAGES):
+            query = dict(params, **{'list-type': '2', 'max-keys': '1000'})
+            if token:
+                query['continuation-token'] = token
+            root, ns = self._bucket_get(bucket, query)
+            yield root, ns
+            if (root.findtext(f'{ns}IsTruncated') or '').lower() != 'true':
+                return
+            token = root.findtext(f'{ns}NextContinuationToken')
+            if not token:
+                return
+        raise CheckError(f'มีไฟล์มากเกินกว่าจะตรวจได้ (> {MAX_PAGES * 1000:,})')
+
+    def top_folders(self, bucket):
+        """Names of the top-level folders of a bucket (without the trailing slash)."""
+        out = []
+        for root, ns in self._pages(bucket, {'delimiter': '/'}):
+            out += [(p.findtext(f'{ns}Prefix') or '').rstrip('/') for p in root.iter(f'{ns}CommonPrefixes')]
+        return [f for f in out if f]
+
+    def newest(self, bucket, prefix=''):
+        """(key, size, last_modified UTC, object count, bucket) of the newest object, or None."""
+        best, count = None, 0
+        for root, ns in self._pages(bucket, {'prefix': prefix} if prefix else {}):
             for item in root.iter(f'{ns}Contents'):
                 key = item.findtext(f'{ns}Key') or ''
                 if key.endswith('/'):
@@ -148,14 +220,19 @@ class Bucket:
                 size = int(item.findtext(f'{ns}Size') or 0)
                 if best is None or moment > best[2]:
                     best = (key, size, moment)
-            if (root.findtext(f'{ns}IsTruncated') or '').lower() != 'true':
-                break
-            token = root.findtext(f'{ns}NextContinuationToken')
-            if not token:
-                break
-        else:
-            raise CheckError(f'มีไฟล์มากเกินกว่าจะตรวจได้ (> {MAX_PAGES * 1000:,})')
-        return None if best is None else (*best, count)
+        return None if best is None else (*best, count, bucket)
+
+
+def serial_pattern(serial):
+    """Regex finding a serial inside a bucket or folder name: '12-3456' matches '12-3456', '123456', 'x-12.3456-bk'."""
+    parts = re.findall(r'[a-z0-9]+', str(serial).lower())
+    if not parts:
+        return None
+    body = r'[-._]?'.join(map(re.escape, parts))
+    # a digit edge may touch letters ('cloud123456') but not more digits; a letter edge touches neither
+    before = r'(?<![0-9])' if body[0].isdigit() else r'(?<![a-z0-9])'
+    after = r'(?![0-9])' if body[-1].isdigit() else r'(?![a-z0-9])'
+    return re.compile(before + body + after)
 
 
 def _parse_time(text):
@@ -175,12 +252,12 @@ def human_size(n):
 
 
 def judge(found, now, max_age_hours):
-    """(status, text) for the newest object found under a customer prefix."""
+    """(status, text) for the newest object found for a customer."""
     if found is None:
         return 'fail', 'ไม่พบไฟล์สำรอง'
-    _key, size, moment, _count = found
+    _key, size, moment, _count, bucket = found
     local = moment.astimezone(BKK)
-    when = f'{local:%Y-%m-%d %H:%M}'
+    when = f'{local:%Y-%m-%d %H:%M} · {bucket}'
     age = (now - moment).total_seconds() / 3600
     if age > max_age_hours:
         days = age / 24
@@ -198,15 +275,15 @@ def load_config(path):
     if unknown:
         raise SystemExit(f'config: unknown service {sorted(unknown)} (use {", ".join(SERVICES)})')
     for service, t in targets.items():
-        for field in ('endpoint', 'region', 'bucket', 'access_key_env', 'secret_key_env'):
+        for field in ('endpoint', 'region', 'access_key_env', 'secret_key_env'):
             if not t.get(field):
                 raise SystemExit(f'config: targets.{service}.{field} is required')
-        if '{serial}' not in t.get('prefix', '{serial}/'):
-            raise SystemExit(f'config: targets.{service}.prefix must contain {{serial}}')
         if t.get('url_style', 'virtual') not in ('virtual', 'path'):
             raise SystemExit(f'config: targets.{service}.url_style must be "virtual" or "path"')
-    for service in [s for s, t in targets.items() if 'CHANGE-ME' in t['endpoint'] + t['bucket']]:
-        print(f'{service}: ยังไม่ได้ตั้งค่า bucket/endpoint — ข้าม (run setup-auto-check.sh)', file=sys.stderr)
+        if not isinstance(t.get('buckets') or {}, dict):
+            raise SystemExit(f'config: targets.{service}.buckets must map serial -> "bucket" or "bucket/folder"')
+    for service in [s for s, t in targets.items() if 'CHANGE-ME' in t['endpoint']]:
+        print(f'{service}: ยังไม่ได้ตั้งค่า endpoint — ข้าม (run setup-auto-check.sh)', file=sys.stderr)
         del targets[service]
     if not targets:
         raise SystemExit('config: no service is configured yet (run setup-auto-check.sh)')
@@ -224,36 +301,91 @@ def master_list(db_path, service):
                           (service,)).fetchall()
 
 
+def locate(client, buckets, customers, mapping):
+    """Where each customer's backups are: {serial: [(bucket, folder prefix)]}, plus buckets nobody uses.
+
+    1. ``mapping`` from the config (serial -> "bucket" or "bucket/folder", or a list of those);
+    2. buckets whose name contains the serial;
+    3. top-level folders named after the serial, in buckets that matched no customer by name.
+    """
+    where, used = {}, set()
+    patterns = {serial: serial_pattern(serial) for serial, _ in customers}
+    for serial, _ in customers:
+        manual = mapping.get(serial)
+        if manual:
+            spots = []
+            for item in ([manual] if isinstance(manual, str) else manual):
+                bucket, _, folder = str(item).partition('/')
+                spots.append((bucket, folder))
+            where[serial] = spots
+        elif patterns[serial]:
+            where[serial] = [(b, '') for b in buckets if patterns[serial].search(b)]
+        else:
+            where[serial] = []
+        used.update(b for b, _ in where[serial])
+    missing = [serial for serial, _ in customers if not where[serial]]
+    if missing:
+        for bucket in [b for b in buckets if b not in used]:
+            try:
+                folders = client.top_folders(bucket)
+            except CheckError:
+                continue
+            for serial in missing:
+                pat = patterns[serial]
+                for folder in folders:
+                    if pat and pat.search(folder.lower()):
+                        where[serial].append((bucket, folder + '/'))
+                        used.add(bucket)
+    return where, [b for b in buckets if b not in used]
+
+
 def check_service(service, target, db_path, now, environ=os.environ, opener=None, max_age_hours=26):
-    """Check every customer of one service. Returns (rows, details, error)."""
+    """Check every customer of one service. Returns (rows, details, error, unmatched buckets)."""
     access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
     if not access or not secret:
-        return [], {}, f'ไม่พบคีย์ใน {target["access_key_env"]} / {target["secret_key_env"]}'
+        return [], {}, f'ไม่พบคีย์ใน {target["access_key_env"]} / {target["secret_key_env"]}', []
     try:
         customers = master_list(db_path, service)
     except (CheckError, sqlite3.Error) as exc:
-        return [], {}, str(exc)
+        return [], {}, str(exc), []
     if not customers:
-        return [], {}, 'ไม่มีลูกค้าในแฟ้มหลัก'
+        return [], {}, 'ไม่มีลูกค้าในแฟ้มหลัก', []
     token = environ.get(target['session_token_env']) if target.get('session_token_env') else None
-    bucket = Bucket(target['endpoint'], target['region'], target['bucket'], access, secret,
-                    target.get('url_style', 'virtual'), opener, token)
-    template, overrides = target.get('prefix', '{serial}/'), target.get('prefixes') or {}
+    client = Client(target['endpoint'], target['region'], access, secret, target.get('url_style', 'virtual'),
+                    opener, token)
+    try:
+        buckets = client.list_buckets()
+    except CheckError as exc:
+        return [], {}, f'อ่านรายชื่อ bucket ไม่ได้ — {exc}', []
+    where, unmatched = locate(client, buckets, customers, target.get('buckets') or {})
     rows, details, errors = [], {}, 0
     for serial, company in customers:
-        prefix = overrides.get(serial) or template.format(serial=serial)
-        try:
-            found = bucket.newest(prefix)
-            status, text = judge(found, now, max_age_hours)
-        except CheckError as exc:
-            found, status, text = None, 'fail', f'ตรวจไม่ได้: {exc}'
+        if not where[serial]:
+            rows.append((serial, company, 'fail', 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'))
+            details[serial] = None
+            continue
+        found, problem = None, None
+        for bucket, folder in where[serial]:
+            try:
+                hit = client.newest(bucket, folder)
+            except CheckError as exc:
+                problem = f'ตรวจไม่ได้ ({bucket}): {exc}'
+                continue
+            if hit and (found is None or hit[2] > found[2]):
+                found = hit
+        if found is None and problem:
+            status, text = 'fail', problem
             errors += 1
+        else:
+            status, text = judge(found, now, max_age_hours)
+            if found is None:
+                text += ' (' + ', '.join(b + ('/' + f if f else '') for b, f in where[serial]) + ')'
         rows.append((serial, company, status, text))
         details[serial] = found
     error = None
-    if errors == len(customers):
-        error = f'ตรวจไม่ได้ทุกราย — {rows[0][3]}'   # likely wrong keys/bucket/endpoint
-    return rows, details, error
+    if errors and errors == sum(1 for s, _ in customers if where[s]):
+        error = f'ตรวจไม่ได้ทุก bucket — {next(r[3] for r in rows if r[3].startswith("ตรวจไม่ได้"))}'
+    return rows, details, error, unmatched
 
 
 def write_ledger(db_path, service, day, rows, details, storage):
@@ -267,11 +399,12 @@ def write_ledger(db_path, service, day, rows, details, storage):
             if found:
                 local = found[2].astimezone(BKK)
                 bdate, btime, size = local.strftime('%Y-%m-%d'), local.strftime('%H:%M:%S'), human_size(found[1])
+                where = f'{storage}: {found[4]}'
             else:
-                bdate, btime, size = '', '', ''
+                bdate, btime, size, where = '', '', '', storage
             db.execute('INSERT OR REPLACE INTO job_entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
                 service, f'auto-{day}-{serial}', day, serial, company, 'ผ่าน' if status == 'pass' else 'ไม่ผ่าน',
-                REVIEWER, REVIEWER, storage, bdate, btime, '' if backup else size, size if backup else '',
+                REVIEWER, REVIEWER, where, bdate, btime, '' if backup else size, size if backup else '',
                 '', '', 'auto'))
 
 
@@ -284,19 +417,22 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         target = (config.get('targets') or {}).get(service)
         if not target:
             continue
-        rows, details, error = check_service(service, target, db_path, now, environ, opener, max_age)
+        rows, details, error, unmatched = check_service(service, target, db_path, now, environ, opener, max_age)
         passed = sum(r[2] == 'pass' for r in rows)
         print(f'{service}: {passed}/{len(rows)} ผ่าน' + (f' — {error}' if error else ''), file=out)
         for serial, company, status, text in rows:
             if status != 'pass':
                 print(f'  ✗ {serial} {company}: {text}', file=out)
+        if unmatched:
+            shown = ', '.join(unmatched[:40]) + (f' … (+{len(unmatched) - 40})' if len(unmatched) > 40 else '')
+            print(f'  bucket ที่ไม่ตรงกับลูกค้าใด ({len(unmatched)}): {shown}', file=out)
         if error or passed < len(rows):
             status_code = 1
         if dry_run:
             continue
         cloud_check_history.save(service, rows, error, now.astimezone(BKK))
         if rows and not error:
-            write_ledger(db_path, service, day, rows, details, target.get('storage_label') or target['bucket'])
+            write_ledger(db_path, service, day, rows, details, target.get('storage_label') or service)
     return status_code
 
 

@@ -5,25 +5,22 @@
       "storage_label": "AWS S3",
       "endpoint": "https://s3.ap-southeast-1.amazonaws.com",
       "region": "ap-southeast-1",
-      "bucket": "CHANGE-ME-cloud-server-backups",
       "url_style": "virtual",
-      "prefix": "{serial}/",
-      "prefixes": {},
       "access_key_env": "AWS_ACCESS_KEY_ID",
       "secret_key_env": "AWS_SECRET_ACCESS_KEY",
-      "session_token_env": "AWS_SESSION_TOKEN"
+      "session_token_env": "AWS_SESSION_TOKEN",
+      "buckets": {}
     },
     "cloud-backup": {
       "storage_label": "IDrive e2",
       "endpoint": "https://CHANGE-ME.idrivee2-00.com",
       "region": "us-east-1",
-      "bucket": "CHANGE-ME-cloud-backup",
       "url_style": "path",
-      "prefix": "{serial}/",
-      "prefixes": {},
       "access_key_env": "IDRIVE_E2_ACCESS_KEY_ID",
       "secret_key_env": "IDRIVE_E2_SECRET_ACCESS_KEY",
-      "session_token_env": "IDRIVE_E2_SESSION_TOKEN"
+      "session_token_env": "IDRIVE_E2_SESSION_TOKEN",
+      "buckets": {}
     }
-  }
+  },
+  "_buckets_help": "Buckets are found automatically by serial in the bucket or top-level folder name. Map exceptions in targets.<service>.buckets, e.g. {\"12-3456\": \"bucket-name\"} or {\"12-3456\": \"bucket-name/folder/\"}."
 }

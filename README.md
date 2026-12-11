@@ -48,30 +48,38 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
 ## Automatic check (ตรวจอัตโนมัติ: AWS S3 + IDrive e2)
 `cloud_auto_check.py` checks every active customer in the master list once a day and records the result itself.
 
-- **Where it looks**: Cloud-Server customers in an AWS S3 bucket, Cloud-Backup customers in an IDrive e2 bucket,
-  one folder per customer serial (`bucket/<SERIAL>/...`). A customer whose folder is named differently can be
-  mapped in `prefixes` (`{"SERIAL": "other/folder/"}`).
-- **Pass rule**: the newest file in the folder is less than `max_age_hours` (26) old and larger than 0 bytes.
+- **Where it looks (no bucket names to configure)**: Cloud-Server customers on AWS S3, Cloud-Backup customers on
+  IDrive e2. Every bucket the key can see is listed and matched to customers by serial:
+  1. a bucket whose name contains the serial (`12-3456` matches `12-3456-backup`, `cloud123456`, `bk.12.3456`,
+     but not `112-3456` or `12-34567`);
+  2. otherwise a top-level folder named after the serial in a bucket that matched nobody by name
+     (shared bucket with `<SERIAL>/` or `<SERIAL>_name/` folders);
+  3. exceptions in `buckets` in `auto_check.json`: `{"12-3456": "bucket-name"}` or `{"12-3456": "bucket/folder/"}`.
+
+  AWS buckets in other regions are followed automatically. Each run prints customers with no bucket and buckets
+  that matched no customer, so the exceptions are easy to fill in.
+- **Pass rule**: the newest file found for the customer is less than `max_age_hours` (26) old and larger than 0 bytes.
   Otherwise ไม่ผ่าน, with the reason (ไม่พบไฟล์สำรอง / ไฟล์ล่าสุดเก่ากว่า … / ไฟล์มีขนาด 0 ไบต์ / ตรวจไม่ได้).
 - **Where results go**: the daily auto-check history (same files the dashboard already shows) **and** the ledger,
   as rows with ผู้ตรวจ `ระบบอัตโนมัติ` and ที่มา `อัตโนมัติ`. Re-running on the same day replaces that day's automatic
-  rows; manual rows are never touched. If no customer could be checked (wrong key, bucket or endpoint) the day is
+  rows; manual rows are never touched. If no customer could be checked (wrong key or endpoint) the day is
   marked "ข้อมูลไม่ครบ" with the error and no ledger rows are written.
 - Standard library only (S3 Signature V4 implemented in the file, verified against AWS's published examples).
 
 ### Keys (read-only)
-- **AWS**: an IAM user with only `s3:ListBucket` on the Cloud-Server bucket, e.g.
-  `{"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::BUCKET"}`.
-- **IDrive e2**: an access key limited to the Cloud-Backup bucket with read-only permission; the endpoint is shown
-  next to the bucket's region in the e2 console (e.g. `https://xxxx.idrivee2-NN.com`).
+- **AWS**: an IAM user that can only list: `s3:ListAllMyBuckets` and `s3:ListBucket`, e.g.
+  `{"Effect":"Allow","Action":["s3:ListAllMyBuckets","s3:ListBucket"],"Resource":"*"}` (no read of file contents).
+- **IDrive e2**: a read-only access key for the customer buckets (or all buckets) of the region; the endpoint is
+  shown next to the region in the e2 console (e.g. `https://xxxx.idrivee2-NN.com`). Buckets in another e2 region
+  need that region's endpoint.
 - Keys (Access Key ID, Secret Access Key, optional Token) live only on the VM in `auto-check.env` (mode 600).
   Never put them in `auto_check.json`, the repository or chat.
 
 ### Set up on the VM (keys are entered during installation)
 `install.sh` now ends by running `deploy/setup-auto-check.sh`, which asks, for **AWS S3** and then **IDrive e2**:
-bucket (and region / e2 endpoint), **Access Key ID**, **Secret Access Key** and an optional **Token**
+region (and the e2 endpoint), **Access Key ID**, **Secret Access Key** and an optional **Token**
 (session token for temporary credentials; press Enter if you have none). Secrets are typed hidden and saved only to
-`auto-check.env` (mode 600); bucket names etc. go to `auto_check.json`. Pressing Enter keeps the current value and
+`auto-check.env` (mode 600); region/endpoint go to `auto_check.json`. No bucket names are asked. Pressing Enter keeps the current value and
 `-` clears it, so running it again only changes what you type. It then installs a systemd user timer (daily
 06:15 Asia/Bangkok, catches up after downtime) and does a dry run.
 
@@ -91,7 +99,7 @@ Non-interactive: export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSI
 `IDRIVE_E2_SECRET_ACCESS_KEY`, `IDRIVE_E2_SESSION_TOKEN` and run with `ASK=0` (`SKIP_AUTO_CHECK=1` skips this step
 in `install.sh`). A session token is temporary (hours): when it expires the daily check shows "ข้อมูลไม่ครบ" with
 `InvalidToken`/`ExpiredToken` until a new one is entered, so prefer long-lived read-only keys for the daily timer.
-A service whose bucket is still the `CHANGE-ME` placeholder is skipped.
+A service whose endpoint is still the `CHANGE-ME` placeholder is skipped.
 
 Manual commands:
 
