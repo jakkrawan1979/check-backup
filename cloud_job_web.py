@@ -1,5 +1,6 @@
-"""Legacy job ledger, manual daily entries, and period summaries."""
+"""Job ledger, customer master list, manual daily entries, and period summaries."""
 import html
+import json
 import os
 import re
 import secrets
@@ -15,6 +16,7 @@ TOKEN = secrets.token_urlsafe(32)
 SERVICES = {'cloud-server': 'Cloud-Server', 'cloud-backup': 'Cloud-Backup'}
 STATUSES = ('ผ่าน', 'ไม่ผ่าน', 'ไม่ผ่าน (ข้อมูลไม่มีการอับเดท)')
 PERIODS = [('day', 'รายวัน'), ('month', 'รายเดือน'), ('year', 'รายปี')]
+STATUS_LABEL = {'pass': ('pass', 'ผ่าน'), 'fail': ('fail', 'ไม่ผ่าน'), 'none': ('none', 'ยังไม่ตรวจ')}
 
 # Thai messages shown when a POST is rejected, keyed by the failing check.
 ERRORS = {
@@ -37,9 +39,75 @@ def _like(text):
     return '%' + text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
 
-def _summary_panel(key, label, rows):
+def _ro():
+    return closing(sqlite3.connect(f'file:{DB}?mode=ro', uri=True))
+
+
+def _has_table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def ledger_statuses(day):
+    """{(service, serial): 'pass'|'fail'} from the ledger for one entry date (a fail wins)."""
+    if not DB.exists():
+        return {}
+    out = {}
+    with _ro() as db:
+        if not _has_table(db, 'job_entries'):
+            return {}
+        for service, serial, status in db.execute(
+                'SELECT service,serial,status FROM job_entries WHERE entry_date=?', (day,)):
+            state = 'pass' if status == 'ผ่าน' else 'fail'
+            if out.get((service, serial)) != 'fail':
+                out[(service, serial)] = state
+    return out
+
+
+def customers():
+    """Active customers from the master list: [(service, serial, accid, company, add_1, add_2, size)]."""
+    if not DB.exists():
+        return []
+    with _ro() as db:
+        if not _has_table(db, 'customers'):
+            return []
+        return db.execute('''SELECT service,serial,accid,company,add_1,add_2,size FROM customers
+            WHERE active=1 ORDER BY service DESC, serial''').fetchall()
+
+
+def customers_section(day, statuses, master):
+    """Master-list table with each customer's status for `day`."""
+    if not master:
+        return ('<section id="customers" class="panel"><h3>แฟ้มหลักลูกค้า</h3>'
+                '<p class="lead">ยังไม่ได้นำเข้าแฟ้มหลัก — ใช้ <code>cloud_customer_import.py</code> '
+                'กับไฟล์ CLOUD-SERVER.sql และ CLOUD-BACKUP.sql ตามขั้นตอนใน README</p></section>')
+    tables = []
+    for service, label in SERVICES.items():
+        rows = []
+        for svc, serial, accid, company, add1, add2, size in master:
+            if svc != service:
+                continue
+            state = statuses.get((service, serial), 'none')
+            cls, text = STATUS_LABEL[state]
+            rows.append(f'<tr data-status="{state}"><td>{h(serial)}</td><td>{h(accid)}</td>'
+                        f'<td class="wrap-any">{h(company)}</td><td>{h(size) or "-"}</td>'
+                        f'<td><span class="badge {cls}">{text}</span></td>'
+                        f'<td class="wrap-any">{h(" ".join(x for x in (add1, add2) if x))}</td></tr>')
+        if rows:
+            tables.append(f'''<div class="service-table"><h3>{label} <span class="count">({len(rows)} ราย)</span></h3>
+<div class="tablewrap"><table><thead><tr><th>Serial</th><th>รหัสบัญชี</th><th>ลูกค้า</th><th>ขนาด</th><th>สถานะวันนี้</th><th>ที่อยู่</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table><p class="noresult" hidden>ไม่มีลูกค้าที่ตรงกับตัวกรอง</p></div></div>''')
+    return f'''<section id="customers" class="panel">
+<div class="toolbar" data-filter-for="customer-tables"><label class="sr-only" for="cust-q">ค้นหาลูกค้า</label>
+<input type="search" id="cust-q" placeholder="ค้นหา Serial รหัสบัญชี หรือชื่อลูกค้า">
+<div class="pills" role="group" aria-label="กรองสถานะ"><button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button>
+<button type="button" data-mode="fail" aria-pressed="false">ไม่ผ่าน</button><button type="button" data-mode="none" aria-pressed="false">ยังไม่ตรวจ</button>
+<button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button></div><span data-count class="count"></span></div>
+<div id="customer-tables">{"".join(tables)}</div></section>'''
+
+
+def _summary_panel(key, rows, first):
     if not rows:
-        body = '<p>ไม่มีรายการในช่วงนี้</p>'
+        body = '<p class="count">ไม่มีรายการในช่วงนี้</p>'
     else:
         parts = []
         for service, total, passed in rows:
@@ -49,20 +117,31 @@ def _summary_panel(key, label, rows):
                 f'<div class="bar" role="img" aria-label="ผ่าน {pct}%"><i style="width:{pct}%"></i></div>'
                 f'<p>ผ่าน {passed:,} · ไม่ผ่าน {total - passed:,} · รวม {total:,} ({pct}% ผ่าน)</p></article>')
         body = f'<div class="summary">{"".join(parts)}</div>'
-    return (f'<div id="period-{key}" class="panel" role="tabpanel" aria-labelledby="tab-{key}" tabindex="0">'
-            f'<span class="sr-only">สรุป{label}</span>{body}</div>')
+    return (f'<div id="period-{key}" class="tabpanel" role="tabpanel" aria-labelledby="tab-{key}" tabindex="0"'
+            f'{"" if first else " hidden"}>{body}</div>')
 
 
-def _entry_form(day):
+def _entry_form(day, master):
     options = ''.join(f'<option value="{k}">{v}</option>' for k, v in SERVICES.items())
     statuses = ''.join(f'<option>{s}</option>' for s in STATUSES)
-    return f'''<section id="manual" class="block entry"><details><summary>ลงรายการตรวจประจำวัน</summary>
-<p class="lead" style="margin-top:10px">บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานอีกครั้งก่อนบันทึก</p>
+    lists = ''.join(
+        f'<datalist id="serials-{service}">' +
+        ''.join(f'<option value="{h(serial, quote=True)}">{h(company)}</option>'
+                for svc, serial, _a, company, *_ in master if svc == service) + '</datalist>'
+        for service in SERVICES)
+    names = {}
+    for svc, serial, _a, company, *_ in master:
+        names.setdefault(svc, {})[serial] = company
+    # JSON data block (not executed, so it needs no CSP nonce); escape "<" so it cannot close the tag.
+    data = json.dumps(names, ensure_ascii=False).replace('<', '\\u003c')
+    hint = ('พิมพ์ Serial แล้วเลือกจากรายการ ระบบจะเติมชื่อลูกค้าจากแฟ้มหลักให้' if master
+            else 'ยังไม่มีแฟ้มหลักลูกค้า ต้องพิมพ์ชื่อลูกค้าเอง')
+    return f'''<section id="manual" class="panel entry">
 <form method="post" action="/entry"><input type="hidden" name="token" value="{TOKEN}">
 <label>บริการ<select name="service">{options}</select></label>
 <label>วันที่บันทึก<input type="date" name="entry_date" value="{day}" required></label>
 <label>สถานะ<select name="status">{statuses}</select></label>
-<label>Serial<input name="serial" maxlength="100" required autocomplete="off"></label>
+<label>Serial<input name="serial" maxlength="100" required autocomplete="off" list="serials-cloud-server"></label>
 <label class="wide">ลูกค้า<input name="customer" maxlength="250" required></label>
 <label>ผู้ตรวจสอบ<input name="reviewer" maxlength="100" required autocomplete="name"></label>
 <label>CloudStorage<input name="storage" maxlength="100" required></label>
@@ -71,21 +150,28 @@ def _entry_form(day):
 <label>CS-Size / จำนวนฐาน<input name="size_or_count" maxlength="100"></label>
 <div class="backup-only"><label class="wide">ชื่อฐาน <small>(Cloud-Backup)</small><input name="db_names" maxlength="500"></label>
 <label>การเก็บข้อมูล <small>(Cloud-Backup)</small><input name="retention" maxlength="250"></label></div>
-<div class="actions"><button type="reset" class="quiet">ล้างฟอร์ม</button><button>ตรวจทานและบันทึก</button></div>
-</form></details></section>'''
+<p class="hint">{hint}</p>
+<div class="actions"><button type="reset" class="btn btn-quiet">ล้างฟอร์ม</button><button class="btn btn-primary">ตรวจทานและบันทึก</button></div>
+</form>{lists}<script type="application/json" id="customer-names">{data}</script></section>'''
 
 
-def render(day, query=''):
+def render(day, query='', master=()):
+    """Ledger summaries + day's ledger entries + manual entry form."""
     if not DB.exists():
-        return ('<section id="records" class="block"><h2>รายการบันทึก</h2>'
+        return ('<section id="records" class="panel"><h3>รายการบันทึก</h3>'
                 '<p class="lead">ยังไม่มีฐานข้อมูลรายการ (jobs.sqlite3) — นำเข้าด้วย '
-                '<code>cloud_job_import.py</code> ตามขั้นตอนใน README แล้วโหลดหน้านี้ใหม่</p></section>')
-    with closing(sqlite3.connect(f'file:{DB}?mode=ro', uri=True)) as db:
+                '<code>cloud_job_import.py</code> ตามขั้นตอนใน README แล้วโหลดหน้านี้ใหม่</p></section>'
+                + _entry_form(day, master))
+    with _ro() as db:
+        if not _has_table(db, 'job_entries'):
+            return ('<section id="records" class="panel"><h3>รายการบันทึก</h3><p class="lead">'
+                    'ฐานข้อมูลยังไม่มีตารางรายการ — นำเข้าด้วย <code>cloud_job_import.py</code></p></section>'
+                    + _entry_form(day, master))
         panels = []
-        for (key, label), pattern in zip(PERIODS, (day, day[:7] + '%', day[:4] + '%')):
+        for i, ((key, _label), pattern) in enumerate(zip(PERIODS, (day, day[:7] + '%', day[:4] + '%'))):
             rows = db.execute('''SELECT service,count(*),sum(status='ผ่าน') FROM job_entries
                 WHERE entry_date LIKE ? GROUP BY service ORDER BY service DESC''', (pattern,)).fetchall()
-            panels.append(_summary_panel(key, label, rows))
+            panels.append(_summary_panel(key, rows, i == 0))
         monthly = db.execute('''SELECT entry_date,service,count(*),sum(status='ผ่าน') FROM job_entries
             WHERE entry_date LIKE ? GROUP BY entry_date,service ORDER BY entry_date DESC,service DESC''',
                              (day[:7] + '%',)).fetchall()
@@ -109,26 +195,27 @@ def render(day, query=''):
         entries.append(
             f'<tr data-status="{"pass" if ok else "fail"}"><td>{SERVICES.get(service, h(service))}</td>'
             f'<td>{h(serial)}</td><td class="wrap-any">{h(customer)}</td>'
-            f'<td><span class="tag {"pass" if ok else "fail"}">{h(status)}</span></td><td>{h(reviewer)}</td>'
+            f'<td><span class="badge {"pass" if ok else "fail"}">{h(status)}</span></td><td>{h(reviewer)}</td>'
             f'<td>{h(storage)}</td><td>{h(bdate)} {h(btime[:5])}</td><td>{h(size or dbc)}</td>'
             f'<td class="wrap-any">{h(dbn)}</td><td>{h(ret)}</td>'
             f'<td>{"กรอกเอง" if src == "manual" else "นำเข้า"}</td></tr>')
     entry_rows = ''.join(entries)
-    return f'''<section id="records" class="block"><h2>สรุปรายการบันทึก</h2>
-<p class="note">นับตาม<strong>วันที่บันทึก</strong> ไม่ใช่วันที่สำรองหรือวันที่ Cron รัน · ข้อมูลมาจากเอกสาร SQL เดิมและรายการที่กรอกเอง</p>
-<div class="tabs" role="tablist" aria-label="ช่วงเวลาสรุป">{tabs}</div>{"".join(panels)}
+    return f'''<section id="records" class="panel">
+<p class="note">นับตามวันที่บันทึก ไม่ใช่วันที่สำรองหรือวันที่ Cron รัน
+<span class="help"><button type="button" aria-describedby="date-tip" aria-label="คำอธิบายวันที่">?</button><span id="date-tip" role="tooltip">วันที่บันทึกใช้จัดกลุ่มรายวัน เดือน ปี ส่วนวันที่สำรองแสดงในรายละเอียดแต่ไม่ใช้จัดกลุ่ม ข้อมูลมาจากเอกสาร SQL เดิมและรายการที่กรอกเอง</span></span></p>
+<div class="pills" role="tablist" aria-label="ช่วงเวลาสรุป">{tabs}</div>{"".join(panels)}
 <h3>แยกตามวันในเดือน {day[:7]}</h3>
 <div class="tablewrap"><table><thead><tr><th>วันที่</th><th>บริการ</th><th>ผ่าน</th><th>ไม่ผ่าน</th><th>รวม</th></tr></thead>
 <tbody>{daily or '<tr><td colspan="5" class="noresult">ไม่มีรายการในเดือนนี้</td></tr>'}</tbody></table></div>
 <h3>รายการของวันที่ {day}</h3>
-<div class="toolbar" data-filter-for="ledger-table"><div class="chips" role="group" aria-label="กรองสถานะ">
+<div class="toolbar" data-filter-for="ledger-table"><div class="pills" role="group" aria-label="กรองสถานะ">
 <button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button><button type="button" data-mode="fail" aria-pressed="false">ไม่ผ่าน</button><button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button></div>
-<span data-count class="note" style="margin:0;padding:6px 10px"></span></div>
+<span data-count class="count"></span></div>
 <div id="ledger-table"><div class="service-table"><div class="tablewrap"><table class="ledger"><thead><tr><th>บริการ</th><th>Serial</th><th>ลูกค้า</th><th>สถานะ</th><th>ผู้ตรวจ</th><th>Storage</th><th>สำรองเมื่อ</th><th>Size / ฐาน</th><th>ชื่อฐาน</th><th>การเก็บข้อมูล</th><th>ที่มา</th></tr></thead>
 <tbody>{entry_rows}</tbody></table>
 <p class="noresult" {"hidden" if entry_rows else ""}>ไม่มีรายการ{"ที่ตรงกับการค้นหา" if query else "ในวันนี้"}</p></div></div></div>
-<p class="note" style="margin-top:10px">แสดงสูงสุด 500 รายการ เรียงรายการที่ไม่ผ่านขึ้นก่อน</p></section>
-{_entry_form(day)}'''
+<p class="count" style="margin-top:10px">แสดงสูงสุด 500 รายการ เรียงรายการที่ไม่ผ่านขึ้นก่อน</p></section>
+{_entry_form(day, master)}'''
 
 
 class EntryError(ValueError):

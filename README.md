@@ -4,6 +4,10 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Component-sheet look**: navbar with logo, dropdown and outline button; deep-teal hero with orange CTA and a
+  date-picker card; icon cards with status badges; pill tabs; navy tooltips; teal-header confirm modal;
+  white pill toast; navy footer. Long tables scroll inside their frame with a sticky header.
+- **Customer master list** (see below).
 - **New layout**: sticky top bar with previous/next day buttons, Thai Buddhist-era dates,
   one panel per service with a per-customer "tape" (one cell per customer, red = failed) so failures show at a glance.
 - **ต้องตามต่อ** block lists every failed customer with the reason before the full tables.
@@ -17,11 +21,26 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
 - `CLOUD_CHECK_HOST`, `CLOUD_CHECK_PORT`, `CLOUD_CHECK_DB` environment variables (defaults: `127.0.0.1`, `9187`, `./jobs.sqlite3`).
 - Automated tests (`tests/`) and GitHub Actions CI; fictional demo data generator (`tools/make_demo_data.py`).
 
+## Customer master list (แฟ้มหลักลูกค้า)
+Import the HeidiSQL dumps of `cloud_server` and `cloud_backup` (e.g. `CLOUD-SERVER.sql`, `CLOUD-BACKUP.sql`)
+into the `customers` table of `jobs.sqlite3`:
+```bash
+python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
+```
+- Validates every file first (row count in the dump comment, unique SERIAL, expected columns); if any file is bad nothing is written.
+- Writes a backup `jobs.sqlite3.before-customer-import-<time>` before changing anything.
+- Only touches `customers`; job entries and manual entries are never modified. Re-running with a newer dump
+  updates names/addresses and marks customers no longer in the dump as inactive.
+- The dashboard then shows: the master list with today's status per customer (ผ่าน / ไม่ผ่าน / ยังไม่ตรวจ),
+  the count of customers not yet checked, and Serial suggestions with automatic customer names in the entry form.
+- The dumps contain customer names and addresses: keep them on the VM only, never commit them here.
+
 ## Files
 - `cloud_check_web.py` — HTTP server, routes, dashboard page, error pages, security headers.
 - `cloud_check_style.py` — CSS (light/dark, responsive, print).
 - `cloud_check_ui.py` — tabs, table filters, confirm dialog, toast (inline, nonce-tagged).
 - `cloud_job_web.py` — ledger summaries, manual entry form, POST validation.
+- `cloud_customer_import.py` — import the customer master dumps into the `customers` table.
 - `cloud_job_import.py` — import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
 - `cloud_check_history.py` — automatic daily JSON history writer/reader (used by the Cron scripts).
 - `cloud-check-web.service` — example user-level systemd unit.

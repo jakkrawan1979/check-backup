@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from cloud_job_import import SCHEMA  # noqa: E402
+from cloud_customer_import import SCHEMA as CUSTOMER_SCHEMA  # noqa: E402
 
 BKK = timezone(timedelta(hours=7))
 NAMES = ['ร้านตัวอย่างการค้า', 'บริษัท ทดสอบ จำกัด', 'สหกรณ์ตัวอย่าง', 'คลินิกสมมุติ', 'โรงงานตัวอย่าง',
@@ -36,8 +37,16 @@ def main(target, days=10, end=None):
     rnd = random.Random(7)
     db = sqlite3.connect(target / 'jobs.sqlite3')
     db.executescript(SCHEMA)
+    db.executescript(CUSTOMER_SCHEMA)
+    now = datetime.now(BKK).isoformat(timespec='seconds')
     for service, count in [('cloud-server', 48), ('cloud-backup', 31)]:
         people = customers(count, service)
+        # master list = everyone in the checks plus 3 customers with no check yet
+        extra = [(f'DEMO{1900 + i}', f'ลูกค้าใหม่ตัวอย่าง {i + 1}') for i in range(3)]
+        for n, (serial, name) in enumerate(people + extra):
+            db.execute('INSERT OR REPLACE INTO customers VALUES (?,?,?,?,?,?,?,1,?)',
+                       (service, serial, f'ACC-{n:03d}', name, f'{n + 1} ถนนตัวอย่าง', 'กรุงเทพฯ 10000',
+                        'SML'[n % 3] if service == 'cloud-server' else '', now))
         for offset in range(days):
             day = end - timedelta(days=offset)
             rows = []

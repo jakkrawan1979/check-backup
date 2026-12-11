@@ -19,9 +19,28 @@ CURRENT = ' aria-current="date"'
 THAI_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
 THAI_DAYS = ['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์', 'อาทิตย์']
 
-FOOTER = '''<footer class="site"><div class="wrap"><strong>© ALL IN ONE SOFTWARE CO., LTD.</strong><br>
-152/300 Chaloem Phra Kiat Rama IX Road, Prawet, Bangkok 10250, Thailand<br>
-Tel: +66 02 185 6050 | Fax: +66 02 185 6059 | <a href="https://www.allinonesoft.com" rel="noopener noreferrer">www.allinonesoft.com</a></div></footer>'''
+
+def _svg(path, extra=''):
+    return (f'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"{extra}>{path}</svg>')
+
+
+ICON = {
+    'logo': _svg('<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10a4 4 0 0 1 0 8z"/><path d="m9.5 13.5 2 2 3.5-3.5"/>'),
+    'server': _svg('<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>'
+                   '<path d="M7 7.5h.01M7 16.5h.01"/>'),
+    'backup': _svg('<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6"/>'
+                   '<path d="M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/>'),
+    'users': _svg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>'
+                  '<path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>'),
+    'phone': _svg('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 '
+                  '2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 '
+                  '2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>'),
+    'globe': _svg('<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>'),
+    'pin': _svg('<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>'),
+    'plus': _svg('<path d="M12 5v14M5 12h14"/>'),
+    'alert': _svg('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>'),
+}
 
 esc = html.escape
 
@@ -44,48 +63,99 @@ def today_bkk():
     return datetime.now(BKK).date()
 
 
-def _verdict(service, label, item):
-    """One service panel: state pill, counts, and the per-customer tape."""
+def _navbar():
+    return f'''<header class="navbar"><div class="wrap">
+<a class="logo" href="/"><span class="logo-mark">{ICON['logo']}</span><span><b>Cloud Check</b><small>ผลตรวจสำรองข้อมูลรายวัน</small></span></a>
+<nav class="navlinks" aria-label="เมนูหลัก"><a href="#overview">ภาพรวม</a>
+<details class="dropdown"><summary>รายงาน</summary><div class="dropdown-menu">
+<a href="#daily">ผลตรวจรายลูกค้า<small>จาก Cron อัตโนมัติ</small></a>
+<a href="#customers">แฟ้มหลักลูกค้า<small>สถานะวันนี้ของลูกค้าทุกราย</small></a>
+<a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
+<a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a></div></details>
+<a href="#customers">ลูกค้า</a></nav>
+<a class="btn btn-outline btn-sm" href="#manual" aria-label="ลงรายการ">{ICON['plus']}<span class="lbl"> ลงรายการ</span></a>
+</div></header>'''
+
+
+def _hero(day, results, unchecked):
+    failed = sum((item or {}).get('failed', 0) for _, item in results)
+    have = [item for _, item in results if item]
+    if not have:
+        line2 = 'ยังไม่มีผลตรวจ'
+    elif failed:
+        line2 = f'ต้องตามต่อ {failed} ราย'
+    elif len(have) < len(results) or any(i.get('state') != 'complete' for i in have):
+        line2 = 'ผลตรวจยังไม่ครบ'
+    else:
+        line2 = 'ผ่านครบทุกราย'
+    parts = []
+    for (_s, label), item in results:
+        parts.append(f'{label} {item.get("passed", 0)}/{item.get("total", 0)} ผ่าน' if item else f'{label} ยังไม่มีผล')
+    if unchecked:
+        parts.append(f'ยังไม่ตรวจตามแฟ้มหลัก {unchecked} ราย')
+    prev_day, next_day = day - timedelta(days=1), day + timedelta(days=1)
+    disabled = ' aria-disabled="true" tabindex="-1"' if next_day > today_bkk() else ''
+    yesterday = today_bkk() - timedelta(days=1)
+    return f'''<section class="hero" id="overview"><div class="wrap">
+<div><h1>ผลสำรองข้อมูล {thai_date(day)}<span>{line2}</span></h1>
+<p class="sub">{' · '.join(parts)}</p>
+<div class="actions"><a class="btn btn-primary" href="#manual">ลงรายการประจำวัน</a>
+<a class="btn btn-ghost" href="#attention">ดูรายการที่ต้องตาม</a></div></div>
+<div class="hero-card"><h2>เลือกวันที่ข้อมูล</h2><p>{thai_date(day, weekday=True)}</p>
+<form method="get" action="/"><div class="daypicker">
+<a class="step" href="/?{urlencode({'date': prev_day.isoformat()})}" aria-label="วันก่อนหน้า" data-tip="วันก่อนหน้า">‹</a>
+<label class="sr-only" for="date">วันที่ข้อมูล</label><input type="date" id="date" name="date" value="{day.isoformat()}" max="{today_bkk().isoformat()}" required>
+<a class="step" href="/?{urlencode({'date': next_day.isoformat()})}" aria-label="วันถัดไป" data-tip="วันถัดไป"{disabled}>›</a></div>
+<button class="btn btn-teal">แสดงผล</button></form>
+<div class="quick"><a href="/?date={yesterday.isoformat()}">เมื่อวาน</a><a href="/?date={(yesterday - timedelta(days=1)).isoformat()}">2 วันก่อน</a><a href="#history">ประวัติ</a></div>
+</div></div></section>'''
+
+
+def _card(service, label, item):
+    icon = f'<span class="card-icon{" violet" if service == "cloud-backup" else ""}">{ICON["server" if service == "cloud-server" else "backup"]}</span>'
     if item is None:
-        return (f'<article class="verdict"><header><h3>{label}</h3><span class="state pending">ยังไม่มีผลตรวจ</span></header>'
-                f'<p class="empty">ยังไม่มีไฟล์ผลตรวจของวันนี้ — Cron จะสร้างเมื่อรันรอบถัดไป '
-                f'หรือเลือกวันอื่นจากประวัติด้านล่าง</p></article>')
+        return (f'<article class="card"><div class="card-top">{icon}<span class="badge none">ยังไม่มีผลตรวจ</span></div>'
+                f'<h3>{label}</h3><p class="foot">ยังไม่มีไฟล์ผลตรวจของวันนี้ — Cron จะสร้างเมื่อรันรอบถัดไป '
+                f'หรือเลือกวันอื่นจากประวัติ</p></article>')
     rows = item.get('rows', [])
     passed, failed, total = item.get('passed', 0), item.get('failed', 0), item.get('total', 0)
-    complete = item.get('state') == 'complete'
-    if not complete:
-        pill = '<span class="state pending">ข้อมูลไม่ครบ</span>'
+    if item.get('state') != 'complete':
+        badge = '<span class="badge pending">ข้อมูลไม่ครบ</span>'
     elif failed:
-        pill = f'<span class="state fail">ไม่ผ่าน {failed} ราย</span>'
+        badge = f'<span class="badge fail">ไม่ผ่าน {failed} ราย</span>'
     else:
-        pill = '<span class="state pass">ผ่านทั้งหมด</span>'
+        badge = '<span class="badge pass">ผ่านทั้งหมด</span>'
     cells = ''.join(
         f'<a href="#r-{service}-{i}" class="{"pass" if r.get("status") == "pass" else "fail"}" '
-        f'title="{esc(str(r.get("serial", "")), quote=True)} {esc(str(r.get("name", "")), quote=True)}" '
+        f'data-tip="{esc(str(r.get("serial", "")), quote=True)} · {"ผ่าน" if r.get("status") == "pass" else "ไม่ผ่าน"}" '
         f'aria-label="{esc(str(r.get("serial", "")), quote=True)} {"ผ่าน" if r.get("status") == "pass" else "ไม่ผ่าน"}"></a>'
         for i, r in enumerate(rows))
-    tape = (f'<div class="tape" aria-label="ผลรายลูกค้า {total} ราย">{cells}</div>'
-            f'<p class="tape-legend">หนึ่งช่องคือลูกค้าหนึ่งราย เขียว = ผ่าน แดง = ไม่ผ่าน · คลิกเพื่อไปที่รายการ</p>') if rows else ''
+    tape = f'<div class="tape">{cells}</div>' if rows else ''
     error = f'<p class="error">สาเหตุ: {esc(str(item["error"]))}</p>' if item.get('error') else ''
-    return f'''<article class="verdict"><header><h3>{label}</h3>{pill}</header>
-<div class="counts"><div class="fail"><b>{failed:,}</b><span>ไม่ผ่าน</span></div><div class="pass"><b>{passed:,}</b><span>ผ่าน</span></div><div><b>{total:,}</b><span>ลูกค้าทั้งหมด</span></div></div>
-{tape}{error}<p class="tape-legend">ตรวจเมื่อ <time datetime="{esc(str(item.get("checked_at", "")), quote=True)}">{thai_time(item.get("checked_at"))}</time></p></article>'''
+    fail_n = f'<span class="fail-n">ไม่ผ่าน {failed}</span>' if failed else ''
+    return f'''<article class="card"><div class="card-top">{icon}{badge}</div>
+<h3>{label}</h3><p class="meta">{ICON['users']} {total:,} ลูกค้าในผลตรวจ</p>
+<div class="figure"><b>{passed:,}</b><span class="of">/ {total:,} ผ่าน</span>
+<span class="help"><button type="button" aria-describedby="tip-{service}" aria-label="วิธีอ่าน">?</button><span id="tip-{service}" role="tooltip">หนึ่งช่องคือลูกค้าหนึ่งราย สีเขียวคือผ่าน สีแดงคือไม่ผ่าน ชี้ที่ช่องเพื่อดู Serial แล้วคลิกเพื่อไปที่รายการ</span></span>{fail_n}</div>
+{tape}{error}<p class="foot">ตรวจเมื่อ <time datetime="{esc(str(item.get("checked_at", "")), quote=True)}">{thai_time(item.get("checked_at"))}</time></p></article>'''
 
 
-def _attention(results):
-    failures = [(label, r) for (service, label), item in results for r in (item or {}).get('rows', [])
+def _attention(results, unchecked):
+    failures = [(label, r) for (_s, label), item in results for r in (item or {}).get('rows', [])
                 if r.get('status') != 'pass']
-    missing = [label for (service, label), item in results if item is None or item.get('state') != 'complete']
+    missing = [label for (_s, label), item in results if item is None or item.get('state') != 'complete']
+    extra = (f'<p class="lead">ลูกค้าในแฟ้มหลักที่ยังไม่มีผลตรวจหรือรายการบันทึกของวันนี้ {unchecked} ราย — '
+             f'<a href="#customers">ดูในแฟ้มหลัก</a></p>') if unchecked else ''
     if not failures and not missing:
-        return ('<section class="block attention clear" aria-labelledby="att-h"><h2 id="att-h">ไม่มีรายการที่ต้องตาม</h2>'
-                '<p class="lead">ลูกค้าทุกรายในผลตรวจอัตโนมัติของวันนี้ผ่าน</p></section>')
-    items = ''.join(f'<li><span>{esc(str(r.get("serial", "")))}</span><span class="svc">{label}</span>'
+        return (f'<section id="attention" class="panel attention clear"><h2>ไม่มีรายการที่ต้องตาม</h2>'
+                f'<p class="lead">ลูกค้าทุกรายในผลตรวจอัตโนมัติของวันนี้ผ่าน</p>{extra}</section>')
+    items = ''.join(f'<li><b>{esc(str(r.get("serial", "")))}</b><span class="svc">{label}</span>'
                     f'<span>{esc(str(r.get("name", "")))} — {esc(str(r.get("reason") or "ไม่ระบุสาเหตุ"))}</span></li>'
                     for label, r in failures)
     gap = (f'<p class="lead">ยังตรวจไม่ครบ: {", ".join(missing)} — ผลด้านล่างอาจยังไม่ใช่ภาพรวมทั้งหมด</p>'
            if missing else '')
     heading = f'ต้องตามต่อ {len(failures)} ราย' if failures else 'ผลตรวจยังไม่ครบ'
-    return (f'<section class="block attention" aria-labelledby="att-h"><h2 id="att-h">{heading}</h2>{gap}'
+    return (f'<section id="attention" class="panel attention"><h2>{heading}</h2>{gap}{extra}'
             f'{"<ul>" + items + "</ul>" if items else ""}</section>')
 
 
@@ -98,19 +168,18 @@ def _auto_tables(results, query):
             detail = r.get('detail') if ok else r.get('reason')
             rows.append(f'<tr id="r-{service}-{i}" data-status="{"pass" if ok else "fail"}">'
                         f'<td>{esc(str(r.get("serial", "")))}</td><td class="wrap-any">{esc(str(r.get("name", "")))}</td>'
-                        f'<td><span class="tag {"pass" if ok else "fail"}">{"ผ่าน" if ok else "ไม่ผ่าน"}</span></td>'
+                        f'<td><span class="badge {"pass" if ok else "fail"}">{"ผ่าน" if ok else "ไม่ผ่าน"}</span></td>'
                         f'<td class="wrap-any">{esc(str(detail or ""))}</td></tr>')
         empty = 'ไม่มีรายการที่ตรงกับตัวกรอง' if rows else 'ยังไม่มีผลตรวจของบริการนี้ในวันนี้'
         tables.append(f'''<div class="service-table"><h3>{label}</h3><div class="tablewrap"><table>
 <thead><tr><th>รหัส</th><th>ลูกค้า</th><th>ผล</th><th>รายละเอียด</th></tr></thead><tbody>{"".join(rows)}</tbody></table>
 <p class="noresult" {"hidden" if rows else ""}>{empty}</p></div></div>''')
-    return f'''<section id="daily" class="block"><h2>ผลตรวจอัตโนมัติรายลูกค้า</h2>
-<p class="lead">ตรวจไฟล์สำรองของวันก่อนหน้าตอนที่ Cron รัน (เวลาไทย) — เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron</p>
+    return f'''<section id="daily" class="panel">
 <div class="toolbar" data-filter-for="auto-tables"><label class="sr-only" for="auto-q">ค้นหารหัสหรือลูกค้า</label>
 <input type="search" id="auto-q" placeholder="ค้นหา Serial หรือชื่อลูกค้า" value="{esc(query, quote=True)}">
-<div class="chips" role="group" aria-label="กรองผล"><button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button>
+<div class="pills" role="group" aria-label="กรองผล"><button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button>
 <button type="button" data-mode="fail" aria-pressed="false">ไม่ผ่าน</button><button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button></div>
-<span data-count class="tape-legend" style="margin:0"></span></div>
+<span data-count class="count"></span></div>
 <div id="auto-tables">{"".join(tables)}</div></section>'''
 
 
@@ -119,51 +188,60 @@ def _history(day):
     days = [end - timedelta(days=i) for i in range(HISTORY_DAYS)]
     found = [d for d in days if any((DATA_DIR / f'{d.isoformat()}-{s}.json').exists() for s, _ in SERVICES)]
     if not found:
-        links = '<p class="lead">ยังไม่มีประวัติผลตรวจอัตโนมัติ — จะเริ่มมีเมื่อ Cron รอบถัดไปรัน</p>'
-    else:
-        links = '<div class="history">' + ''.join(
-            f'<a href="/?date={d.isoformat()}"{CURRENT if d == day else ""}>{thai_date(d)}</a>'
-            for d in found) + '</div>'
-    return (f'<section id="history" class="block"><h2>วันที่มีผลตรวจ</h2>'
-            f'<p class="lead">{HISTORY_DAYS} วันล่าสุด</p>{links}</section>')
+        return ('<section id="history" class="panel"><p class="count">ยังไม่มีประวัติผลตรวจอัตโนมัติ — '
+                'จะเริ่มมีเมื่อ Cron รอบถัดไปรัน</p></section>')
+    links = ''.join(f'<a href="/?date={d.isoformat()}"{CURRENT if d == day else ""}>{thai_date(d)}</a>' for d in found)
+    return f'<section id="history" class="panel"><div class="history">{links}</div></section>'
+
+
+def _head(title, text=''):
+    return f'<div class="section-head"><h2>{title}</h2>{f"<p>{text}</p>" if text else ""}</div>'
+
+
+FOOTER = f'''<footer class="site"><div class="wrap">
+<div><h2>ALL IN ONE SOFTWARE CO., LTD.</h2><p>152/300 Chaloem Phra Kiat Rama IX Road, Prawet, Bangkok 10250, Thailand</p></div>
+<div><h2>ติดต่อเรา</h2><ul><li>{ICON['phone']} 02 185 6050 · แฟกซ์ 02 185 6059</li>
+<li>{ICON['globe']} <a href="https://www.allinonesoft.com" rel="noopener noreferrer">www.allinonesoft.com</a></li></ul></div>
+<p class="copy">© ALL IN ONE SOFTWARE CO., LTD. · ระบบภายใน ห้ามเผยแพร่ข้อมูลลูกค้า</p></div></footer>'''
+
+
+def page(title, body, nonce=''):
+    return f'''<!doctype html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>{title}</title>{STYLE}</head><body><a class="skip" href="#content">ข้ามไปที่เนื้อหา</a>
+{_navbar()}{body}{FOOTER}{script(nonce) if nonce else ''}</body></html>'''
 
 
 def render(day, query='', nonce=''):
     """Render the full dashboard for a `datetime.date`."""
-    results = [((service, label), read(service, day.isoformat())) for service, label in SERVICES]
     iso = day.isoformat()
-    prev_day, next_day = day - timedelta(days=1), day + timedelta(days=1)
-    q = {'q': query} if query else {}
-    next_disabled = next_day > today_bkk()
-    page = f'''<!doctype html><html lang="th"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>ผลตรวจ Cloud {thai_date(day)}</title>{STYLE}</head><body>
-<a class="skip" href="#content">ข้ามไปที่เนื้อหา</a>
-<div class="topbar"><div class="wrap">
-<div class="brand"><h1>ผลตรวจ Cloud รายวัน</h1><span>Cloud-Server และ Cloud-Backup</span></div>
-<nav class="jump" aria-label="ไปยังส่วน"><a href="#daily">รายลูกค้า</a><a href="#records">สรุป</a><a href="#manual">ลงรายการ</a></nav>
-<div class="daynav"><a class="step" href="/?{urlencode({'date': prev_day.isoformat(), **q})}" aria-label="วันก่อนหน้า" title="วันก่อนหน้า">‹</a>
-<form method="get" action="/"><label class="sr-only" for="date">วันที่ข้อมูล</label><input type="date" id="date" name="date" value="{iso}" max="{today_bkk().isoformat()}" required>
-<button>แสดง</button></form>
-<a class="step" href="/?{urlencode({'date': next_day.isoformat(), **q})}" aria-label="วันถัดไป" title="วันถัดไป"{' aria-disabled="true" tabindex="-1"' if next_disabled else ''}>›</a></div>
-</div></div>
+    results = [((service, label), read(service, iso)) for service, label in SERVICES]
+    master = cloud_job_web.customers()
+    statuses = cloud_job_web.ledger_statuses(iso)
+    for (service, _label), item in results:
+        for r in (item or {}).get('rows', []):
+            key = (service, str(r.get('serial', '')))
+            if statuses.get(key) != 'fail':
+                statuses[key] = 'pass' if r.get('status') == 'pass' else 'fail'
+    unchecked = sum(1 for svc, serial, *_ in master if (svc, serial) not in statuses)
+    body = f'''{_hero(day, results, unchecked)}
 <main id="content"><div class="wrap">
-<div class="headline"><h2>{thai_date(day, weekday=True)}</h2><p>ผลสำรองข้อมูลของวันนี้ ตรวจโดยอัตโนมัติในเช้าวันถัดไป</p></div>
-<div class="verdicts">{"".join(_verdict(s, l, item) for (s, l), item in results)}</div>
-{_attention(results)}
-{_auto_tables(results, query)}
-{cloud_job_web.render(iso, query)}
-{_history(day)}
-</div></main>{FOOTER}{script(nonce)}</body></html>'''
-    return page.encode('utf-8')
+{_head('ภาพรวมรายบริการ', 'ผลตรวจไฟล์สำรองของวันนี้ ตรวจโดย Cron ในเช้าวันถัดไป (เวลาไทย)')}
+<div class="cards">{"".join(_card(s, l, item) for (s, l), item in results)}</div>
+{_head('ต้องตามต่อ')}{_attention(results, unchecked)}
+{_head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron')}{_auto_tables(results, query)}
+{_head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก')}{cloud_job_web.customers_section(iso, statuses, master)}
+{_head('สรุปรายการบันทึก')}{cloud_job_web.render(iso, query, master).replace('<section id="manual"', _head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') + '<section id="manual"', 1)}
+{_head('วันที่มีผลตรวจ', f'{HISTORY_DAYS} วันล่าสุด')}{_history(day)}
+</div></main>'''
+    return page(f'ผลตรวจ Cloud {thai_date(day)}', body, nonce).encode('utf-8')
 
 
 def error_page(status, title, message):
-    body = f'''<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(title)}</title>{STYLE}</head><body><main><div class="wrap"><section class="block attention">
-<h2>{esc(title)}</h2><p class="lead" style="margin-top:8px">{esc(message)}</p>
-<p><a href="/">กลับไปหน้าผลตรวจ</a></p></section></div></main></body></html>'''
-    return status, body.encode('utf-8')
+    body = f'''<main id="content"><div class="wrap"><section class="panel attention">
+<h2>{esc(title)}</h2><p class="lead">{esc(message)}</p>
+<p style="margin-top:14px"><a class="btn btn-teal" href="/">กลับไปหน้าผลตรวจ</a></p></section></div></main>'''
+    return status, page(esc(title), body).encode('utf-8')
 
 
 def _security_headers(handler, nonce=''):

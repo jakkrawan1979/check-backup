@@ -1,20 +1,27 @@
 """Accessible interactions for the cloud-check dashboard (no external JS)."""
 
 _DIALOG = '''<dialog id="entry-confirm" aria-labelledby="entry-confirm-title">
-<h2 id="entry-confirm-title">ตรวจสอบก่อนบันทึก</h2>
-<p>ข้อมูลที่จะบันทึก:</p>
+<div class="dlg-head"><h2 id="entry-confirm-title">ตรวจทานก่อนบันทึก</h2><p>ตรวจสอบข้อมูลด้านล่าง แล้วกดบันทึกรายการ</p></div>
 <dl id="entry-confirm-list"></dl>
-<div class="dialog-actions"><button type="button" class="quiet" id="entry-cancel">กลับไปแก้ไข</button><button type="button" id="entry-accept">บันทึกรายการ</button></div>
+<div class="dialog-actions"><button type="button" class="btn btn-quiet" id="entry-cancel">กลับไปแก้ไข</button><button type="button" class="btn btn-primary" id="entry-accept">บันทึกรายการ</button></div>
 </dialog>
-<div id="save-toast" class="toast" role="status" aria-live="polite" hidden>บันทึกรายการแล้ว</div>'''
+<div id="save-toast" class="toast" role="status" aria-live="polite" hidden><span class="tick" aria-hidden="true">
+<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>บันทึกรายการแล้ว</div>'''
 
 _JS = r'''
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
+  /* Dropdown: close on outside click, Escape, or choosing an item */
+  $$('details.dropdown').forEach(d => {
+    document.addEventListener('click', e => { if (d.open && !d.contains(e.target)) d.open = false; });
+    d.addEventListener('keydown', e => { if (e.key === 'Escape' && d.open) { d.open = false; $('summary', d).focus(); } });
+    $$('a', d).forEach(a => a.addEventListener('click', () => { d.open = false; }));
+  });
+
   /* Period tabs (WAI-ARIA tabs pattern) */
-  const tabs = $$('.tabs [role="tab"]');
+  const tabs = $$('[role="tablist"] [role="tab"]');
   const select = tab => tabs.forEach(t => {
     const on = t === tab;
     t.setAttribute('aria-selected', String(on));
@@ -34,12 +41,12 @@ _JS = r'''
   });
   if (tabs.length) select(tabs[0]);
 
-  /* Client-side table filter: text + pass/fail chips */
+  /* Client-side table filter: text + status pills */
   $$('[data-filter-for]').forEach(bar => {
     const scope = document.getElementById(bar.dataset.filterFor);
     if (!scope) return;
     const input = $('input[type=search]', bar);
-    const chips = $$('.chips button', bar);
+    const pills = $$('.pills button', bar);
     const count = $('[data-count]', bar);
     let mode = 'all';
     const apply = () => {
@@ -58,34 +65,42 @@ _JS = r'''
       });
       if (count) count.textContent = 'แสดง ' + shown + ' รายการ';
     };
-    chips.forEach(c => c.addEventListener('click', () => {
+    pills.forEach(c => c.addEventListener('click', () => {
       mode = c.dataset.mode;
-      chips.forEach(x => x.setAttribute('aria-pressed', String(x === c)));
+      pills.forEach(x => x.setAttribute('aria-pressed', String(x === c)));
       apply();
     }));
     if (input) input.addEventListener('input', apply);
     apply();
   });
 
-  /* Open the entry form when linked to it */
-  const openEntry = () => { const d = $('#manual details'); if (d) d.open = true; };
-  $$('a[href="#manual"]').forEach(a => a.addEventListener('click', openEntry));
-  if (location.hash === '#manual') openEntry();
-
-  /* Cloud-Backup-only fields */
+  /* Entry form: Cloud-Backup-only fields, serial suggestions and customer name from the master list */
   const form = $('#manual form');
+  let names = {};
+  try { names = JSON.parse(($('#customer-names') || {}).textContent || '{}'); } catch (e) { names = {}; }
   if (form) {
-    const service = form.elements.service;
-    const sync = () => $$('.backup-only', form).forEach(el => {
-      const show = service.value === 'cloud-backup';
-      el.hidden = !show;
-      $$('input', el).forEach(i => { i.disabled = !show; });
-    });
-    service.addEventListener('change', sync);
+    const service = form.elements.service, serial = form.elements.serial, customer = form.elements.customer;
+    const sync = () => {
+      const backup = service.value === 'cloud-backup';
+      $$('.backup-only', form).forEach(el => {
+        el.hidden = !backup;
+        $$('input', el).forEach(i => { i.disabled = !backup; });
+      });
+      serial.setAttribute('list', 'serials-' + service.value);
+    };
+    const fill = () => {
+      const name = (names[service.value] || {})[serial.value.trim()];
+      if (name && (!customer.value || customer.dataset.auto === '1')) {
+        customer.value = name; customer.dataset.auto = '1';
+      }
+    };
+    service.addEventListener('change', () => { sync(); fill(); });
+    serial.addEventListener('input', fill);
+    customer.addEventListener('input', () => { customer.dataset.auto = '0'; });
     sync();
   }
 
-  /* Confirmation dialog listing what will be saved */
+  /* Modal listing what will be saved */
   const dialog = $('#entry-confirm');
   if (form && dialog) {
     form.addEventListener('submit', e => {
@@ -123,5 +138,5 @@ _JS = r'''
 
 
 def script(nonce):
-    """Return the dialog markup plus the inline script tagged with a CSP nonce."""
+    """Return the dialog/toast markup plus the inline script tagged with a CSP nonce."""
     return f'{_DIALOG}<script nonce="{nonce}">{_JS}</script>'

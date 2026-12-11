@@ -97,6 +97,14 @@ class DashboardTest(unittest.TestCase):
         self.assertNotIn('"><img src=x>', body)
         self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', body)
 
+    def test_customer_master_section_and_unchecked(self):
+        _, _, body = self.get(f'/?date={DAY.isoformat()}')
+        self.assertIn('id="customers"', body)
+        self.assertIn('DEMO1900', body)
+        self.assertIn('ยังไม่ตรวจตามแฟ้มหลัก 6 ราย', body)
+        self.assertIn('<datalist id="serials-cloud-backup">', body)
+        self.assertIn('id="customer-names"', body)
+
     def test_failures_listed_in_attention_block(self):
         _, _, body = self.get(f'/?date={DAY.isoformat()}')
         self.assertIn('ต้องตามต่อ', body)
