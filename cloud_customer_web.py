@@ -23,6 +23,11 @@ SERIAL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$')
 BUCKET_RE = re.compile(r'^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[A-Za-z0-9._/-]{1,200})?$')
 FIELDS = (('company', 'ชื่อลูกค้า', 200), ('accid', 'รหัสบัญชี', 40), ('size', 'ขนาด', 40),
           ('add_1', 'ที่อยู่ 1', 200), ('add_2', 'ที่อยู่ 2', 200))
+EXTRA = (('items', 'ข้อมูลที่สำรอง', 1000), ('retention', 'ระยะเวลาเก็บ', 100), ('note', 'หมายเหตุ', 500))
+DETAILS_SCHEMA = '''CREATE TABLE IF NOT EXISTS customer_details (
+ service TEXT NOT NULL, serial TEXT NOT NULL, items TEXT NOT NULL DEFAULT '', retention TEXT NOT NULL DEFAULT '',
+ note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (service, serial)
+);'''
 Error = cloud_settings.SettingsError
 
 
@@ -44,6 +49,22 @@ def mappings():
     return out
 
 
+def extra_info(service=None, serial=None):
+    """{(service, serial): {'items', 'retention', 'note', 'updated_at'}} typed in on the web page."""
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        return {}
+    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_details'").fetchone():
+            return {}
+        sql = 'SELECT service,serial,items,retention,note,updated_at FROM customer_details'
+        args = ()
+        if serial is not None:
+            sql, args = sql + ' WHERE service=? AND serial=?', (service, serial)
+        return {(r[0], r[1]): dict(zip(('items', 'retention', 'note', 'updated_at'), r[2:]))
+                for r in db.execute(sql, args)}
+
+
 def deleted():
     """Hidden customers: [(service, serial, company)]."""
     db_path = cloud_job_web.DB
@@ -56,9 +77,11 @@ def deleted():
                           'ORDER BY service DESC, serial').fetchall()
 
 
-def edit_button(service, serial, accid, company, add1, add2, size, bucket=''):
+def edit_button(service, serial, accid, company, add1, add2, size, bucket='', extra=None):
+    extra = extra or {}
     data = json.dumps({'service': service, 'serial': serial, 'accid': accid, 'company': company,
-                       'add_1': add1, 'add_2': add2, 'size': size, 'bucket': bucket}, ensure_ascii=False)
+                       'add_1': add1, 'add_2': add2, 'size': size, 'bucket': bucket,
+                       **{k: extra.get(k, '') for k, _l, _n in EXTRA}}, ensure_ascii=False)
     return (f'<button type="button" class="btn btn-quiet btn-xs" data-cust-edit="{_h(data)}" '
             f'aria-label="แก้ไข {_h(serial)}">แก้ไข</button>')
 
@@ -82,7 +105,7 @@ def toolbar(day, notice=None):
             f'{restore}</div>')
 
 
-def dialog(day):
+def dialog(day, back=''):
     services = ''.join(f'<option value="{k}">{v}</option>' for k, v in cloud_job_web.SERVICES.items())
     fields = ''.join(
         f'<label{" class=wide" if key in ("company", "add_1", "add_2") else ""}>{label}'
@@ -93,10 +116,14 @@ def dialog(day):
 <div class="dlg-head"><h2 id="cust-dlg-title" data-cust-title>เพิ่มลูกค้า</h2><p>แฟ้มหลักลูกค้า</p></div>
 <div class="cust-fields">
 <input type="hidden" name="token" value="{cloud_job_web.TOKEN}"><input type="hidden" name="date" value="{_h(day)}">
-<input type="hidden" name="orig_service"><input type="hidden" name="orig_serial">
+<input type="hidden" name="orig_service"><input type="hidden" name="orig_serial">{'<input type="hidden" name="back" value="customer">' if back else ''}
 <label>บริการ<select name="service">{services}</select></label>
 <label>Serial<input name="serial" required maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{{0,39}}" placeholder="เช่น 01-0443"></label>
 {fields}
+<label class="wide">ข้อมูลที่สำรอง <small>(เช่น ชื่อฐานข้อมูล โปรแกรม โฟลเดอร์ · บรรทัดละรายการ)</small>
+<textarea name="items" rows="3" maxlength="1000" placeholder="เช่น ฐานข้อมูล Express (MSSQL)&#10;โฟลเดอร์ D:\\Data"></textarea></label>
+<label>ระยะเวลาเก็บ<input name="retention" maxlength="100" placeholder="เช่น 30 วัน"></label>
+<label>หมายเหตุ<input name="note" maxlength="500"></label>
 <label class="wide">Bucket <small>(ถ้าชื่อ bucket ไม่มี Serial เช่น cs.wak หรือ bucket/โฟลเดอร์ · เว้นว่าง = หาเอง)</small>
 <input name="bucket" maxlength="260" placeholder="เว้นว่างได้"></label>
 </div>
@@ -145,6 +172,7 @@ def apply(data):
         raise Error('ไม่พบฐานข้อมูล jobs.sqlite3')
     with closing(sqlite3.connect(db_path)) as db, db:
         db.executescript(cloud_customer_import.SCHEMA)
+        db.executescript(DETAILS_SCHEMA)
         row = db.execute('SELECT active FROM customers WHERE service=? AND serial=?', (service, serial)).fetchone()
         if action in ('delete', 'restore'):
             if action == 'delete':
@@ -165,6 +193,13 @@ def apply(data):
             if len(value) > limit:
                 raise Error(f'ช่อง “{label}” ยาวเกิน {limit} ตัวอักษร')
             values[key] = value
+        extra = {}
+        for key, label, limit in EXTRA:
+            value = '\n'.join(re.sub(r'[ \t]+', ' ', line).strip()
+                              for line in (data.get(key, [''])[0] or '').replace('\r', '').split('\n')).strip()
+            if len(value) > limit:
+                raise Error(f'ช่อง “{label}” ยาวเกิน {limit} ตัวอักษร')
+            extra[key] = value
         if not values['company']:
             raise Error('ต้องใส่ชื่อลูกค้า')
         bucket = one('bucket')
@@ -180,6 +215,9 @@ def apply(data):
                                (service, serial, orig_service, orig_serial)).rowcount
             if not moved:
                 raise Error(f'ไม่พบลูกค้า {orig_serial}')
+            db.execute('DELETE FROM customer_details WHERE service=? AND serial=?', (service, serial))
+            db.execute('UPDATE customer_details SET service=?, serial=? WHERE service=? AND serial=?',
+                       (service, serial, orig_service, orig_serial))
         elif not editing and row and row[0]:
             raise Error(f'มีลูกค้า Serial {serial} ใน{cloud_job_web.SERVICES[service]}อยู่แล้ว — กด “แก้ไข” ที่แถวนั้นแทน')
         db.execute('''INSERT INTO customers VALUES (?,?,?,?,?,?,?,1,?)
@@ -187,6 +225,10 @@ def apply(data):
             add_1=excluded.add_1, add_2=excluded.add_2, size=excluded.size, active=1, imported_at=excluded.imported_at''',
                    (service, serial, values['accid'], values['company'], values['add_1'], values['add_2'],
                     values['size'], _stamp()))
+        db.execute('''INSERT INTO customer_details VALUES (?,?,?,?,?,?)
+            ON CONFLICT(service,serial) DO UPDATE SET items=excluded.items, retention=excluded.retention,
+            note=excluded.note, updated_at=excluded.updated_at''',
+                   (service, serial, extra['items'], extra['retention'], extra['note'], _stamp()[4:]))
         old = orig_serial if editing and orig_service == service and orig_serial != serial else None
         if editing and orig_service != service:
             _set_bucket(orig_service, orig_serial, '')
@@ -209,7 +251,12 @@ def handle_post(handler, send_error_page):
     day = (data.get('date', [''])[0] or '').strip()
     if re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
         query = {'date': day, **query}
+    one = lambda k: (data.get(k, [''])[0] or '').strip()      # noqa: E731
+    if one('back') == 'customer' and one('action') != 'delete':
+        location = '/customer?' + urlencode({'service': one('service'), 'serial': one('serial'), **query})
+    else:
+        location = '/?' + urlencode(query) + '#customers'
     handler.send_response(303)
-    handler.send_header('Location', '/?' + urlencode(query) + '#customers')
+    handler.send_header('Location', location)
     handler.send_header('Content-Length', '0')
     handler.end_headers()

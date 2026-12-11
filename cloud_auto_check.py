@@ -210,8 +210,8 @@ class Client:
         return [f for f in out if f]
 
     def newest(self, bucket, prefix=''):
-        """(key, size, last_modified UTC, object count, bucket) of the newest object, or None."""
-        best, count = None, 0
+        """(key, size, last_modified UTC, object count, bucket, total bytes) of the newest object, or None."""
+        best, count, total = None, 0, 0
         for root, ns in self._pages(bucket, {'prefix': prefix} if prefix else {}):
             for item in root.iter(f'{ns}Contents'):
                 key = item.findtext(f'{ns}Key') or ''
@@ -220,9 +220,10 @@ class Client:
                 count += 1
                 moment = _parse_time(item.findtext(f'{ns}LastModified') or '')
                 size = int(item.findtext(f'{ns}Size') or 0)
+                total += size
                 if best is None or moment > best[2]:
                     best = (key, size, moment)
-        return None if best is None else (*best, count, bucket)
+        return None if best is None else (*best, count, bucket, total)
 
 
 def serial_pattern(serial):
@@ -257,7 +258,7 @@ def judge(found, now, max_age_hours):
     """(status, text) for the newest object found for a customer."""
     if found is None:
         return 'fail', 'ไม่พบไฟล์สำรอง'
-    _key, size, moment, _count, bucket = found
+    _key, size, moment, _count, bucket = found[:5]
     local = moment.astimezone(BKK)
     when = f'{local:%Y-%m-%d %H:%M} · {bucket}'
     age = (now - moment).total_seconds() / 3600
@@ -434,7 +435,7 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
             status_code = 1
         if dry_run:
             continue
-        cloud_check_history.save(service, rows, error, now.astimezone(BKK))
+        cloud_check_history.save(service, rows, error, now.astimezone(BKK), details=details)
         if rows and not error:
             write_ledger(db_path, service, day, rows, details, target.get('storage_label') or service)
     if not dry_run:

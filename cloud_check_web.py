@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import json
 
 import cloud_alerts
+import cloud_customer_detail
 import cloud_customer_web
 import cloud_job_web
 import cloud_settings_web
@@ -280,8 +281,12 @@ def page(title, body, nonce=''):
 
 def _customers(iso, statuses, master, notice):
     maps = cloud_customer_web.mappings()
-    actions = lambda r: cloud_customer_web.edit_button(*r, bucket=maps.get(r[0], {}).get(r[1], ''))  # noqa: E731
-    return (cloud_job_web.customers_section(iso, statuses, master, actions, cloud_customer_web.toolbar(iso, notice))
+    extra = cloud_customer_web.extra_info()
+    actions = lambda r: (  # noqa: E731
+        f'<a class="btn btn-quiet btn-xs" href="{esc(cloud_customer_detail.link(r[0], r[1], iso))}">รายละเอียด</a> '
+        + cloud_customer_web.edit_button(*r, bucket=maps.get(r[0], {}).get(r[1], ''), extra=extra.get((r[0], r[1]))))
+    return (cloud_job_web.customers_section(iso, statuses, master, actions, cloud_customer_web.toolbar(iso, notice),
+                                            link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso))
             + cloud_customer_web.dialog(iso))
 
 
@@ -375,6 +380,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/health':
             send_page(self, 200, b'ok', 'text/plain; charset=utf-8')
             return
+        if url.path == '/customer':
+            self._customer(parse_qs(url.query))
+            return
         if url.path != '/':
             send_error_page(self, 404, 'ไม่พบหน้านี้', 'ตรวจสอบที่อยู่อีกครั้ง หรือกลับไปหน้าผลตรวจ')
             return
@@ -389,6 +397,25 @@ class Handler(BaseHTTPRequestHandler):
         notice = args.get('notice', [''])[0]
         notice = notice if re.fullmatch(r'[A-Za-z0-9_-]{1,20}', notice) else None
         send_page(self, 200, render(day, args.get('q', [''])[0][:100], nonce, notice), nonce=nonce)
+
+    def _customer(self, args):
+        service, serial = args.get('service', [''])[0], args.get('serial', [''])[0]
+        if service not in dict(SERVICES) or not cloud_customer_web.SERIAL_RE.match(serial):
+            send_error_page(self, 400, 'ไม่พบลูกค้า', 'ลิงก์ไม่ถูกต้อง — เปิดจากแฟ้มหลักลูกค้าอีกครั้ง')
+            return
+        try:
+            day = parse_day(args.get('date', [(today_bkk() - timedelta(days=1)).isoformat()])[0])
+        except ValueError:
+            send_error_page(self, 400, 'วันที่ไม่ถูกต้อง', 'ใช้รูปแบบ ปปปป-ดด-วว เช่น 2026-12-10')
+            return
+        notice = args.get('notice', [''])[0]
+        notice = notice if re.fullmatch(r'[A-Za-z0-9_-]{1,20}', notice) else None
+        body = cloud_customer_detail.body(service, serial, day, thai_date, '←', notice)
+        if body is None:
+            send_error_page(self, 404, 'ไม่พบลูกค้า', f'ไม่มี {serial} ในแฟ้มหลักหรือผลตรวจ {cloud_customer_detail.DAYS} วันล่าสุด')
+            return
+        nonce = secrets.token_urlsafe(16)
+        send_page(self, 200, page(f'{esc(serial)} · รายละเอียดข้อมูลที่สำรอง', body, nonce).encode('utf-8'), nonce=nonce)
 
     do_HEAD = do_GET
 

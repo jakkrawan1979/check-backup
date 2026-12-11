@@ -61,12 +61,14 @@ _JS = r'''
     }
   })();
 
+  $$('[data-print-now]').forEach(b => b.addEventListener('click', () => window.print()));
+
   /* Customer master list: add / edit / delete dialog */
   (() => {
     const dlg = $('#cust-dlg');
     if (!dlg) return;
     const f = $('form', dlg);
-    const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'bucket'];
+    const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'bucket', 'items', 'retention', 'note'];
     const open = c => {
       f.reset();
       const edit = !!c;

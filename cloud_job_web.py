@@ -77,7 +77,7 @@ def customers():
             WHERE active=1 ORDER BY service DESC, serial''').fetchall()
 
 
-def customers_section(day, statuses, master, actions=None, toolbar=''):
+def customers_section(day, statuses, master, actions=None, toolbar='', link=None):
     """Master-list table with each customer's status for `day`.
 
     `actions(row)` returns the HTML of the edit cell for one master row; `toolbar` goes above the tables.
@@ -94,7 +94,8 @@ def customers_section(day, statuses, master, actions=None, toolbar=''):
                 continue
             state = statuses.get((service, serial), 'none')
             cls, text = STATUS_LABEL[state]
-            rows.append(f'<tr data-status="{state}"><td>{h(serial)}</td><td>{h(accid)}</td>'
+            serial_cell = f'<a href="{h(link(service, serial))}">{h(serial)}</a>' if link else h(serial)
+            rows.append(f'<tr data-status="{state}"><td>{serial_cell}</td><td>{h(accid)}</td>'
                         f'<td class="wrap-any">{h(company)}</td><td>{h(size) or "-"}</td>'
                         f'<td><span class="badge {cls}">{text}</span></td>'
                         f'<td class="wrap-any">{h(" ".join(x for x in (add1, add2) if x))}</td>'

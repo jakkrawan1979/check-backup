@@ -11,7 +11,19 @@ DATA_DIR = Path(os.environ.get('CLOUD_CHECK_DATA_DIR', str(Path(__file__).resolv
 SERVICES = {'cloud-server', 'cloud-backup'}
 
 
-def save(service, rows=None, error=None, observed_at=None):
+def _backup(found):
+    """Structured facts about the newest backup object (from cloud_auto_check), for the customer page."""
+    if not found:
+        return None
+    key, size, moment, count, bucket = found[:5]
+    info = {'bucket': str(bucket), 'key': str(key)[:300], 'size': int(size), 'files': int(count),
+            'modified': moment.astimezone(BKK).isoformat(timespec='seconds')}
+    if len(found) > 5:
+        info['total'] = int(found[5])
+    return info
+
+
+def save(service, rows=None, error=None, observed_at=None, details=None):
     if service not in SERVICES:
         raise ValueError('invalid service')
     observed_at = observed_at or datetime.now(BKK)
@@ -25,6 +37,9 @@ def save(service, rows=None, error=None, observed_at=None):
                         'status': 'pass' if status == 'pass' else 'fail',
                         'reason': str(detail) if status != 'pass' else '',
                         'detail': str(detail) if status == 'pass' else ''})
+        backup = _backup((details or {}).get(serial))
+        if backup:
+            records[-1]['backup'] = backup
     if error:
         state = 'incomplete'
     elif not records:

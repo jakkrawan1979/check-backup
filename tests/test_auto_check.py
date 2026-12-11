@@ -166,6 +166,10 @@ class AutoCheckTest(unittest.TestCase):
         # bucket named after the serial; newest file wins, shown in Bangkok time with the bucket
         self.assertEqual(rows['12-3456']['status'], 'pass')
         self.assertEqual(rows['12-3456']['detail'], '5.0 MB · 2026-12-11 02:00 · bk-12-3456-daily')
+        self.assertEqual(rows['12-3456']['backup'], {
+            'bucket': 'bk-12-3456-daily', 'key': 'db-new.bak', 'size': 5 * 1024 ** 2, 'files': 2,
+            'total': 5 * 1024 ** 2 + 100, 'modified': '2026-12-11T02:00:00+07:00'})
+        self.assertNotIn('backup', rows['12-3462'])
         # serial without the dash inside the bucket name; old file fails
         self.assertEqual(rows['12-3457']['reason'], 'ไฟล์ล่าสุดเก่ากว่า 3 วัน (2026-12-08 07:00 · cloud123457)')
         self.assertIn('0 ไบต์', rows['D-1000']['reason'])

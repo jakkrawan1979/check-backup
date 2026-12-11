@@ -9,6 +9,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import closing
+from datetime import date
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
 
 import cloud_check_web  # noqa: E402
+import cloud_customer_detail as ccd  # noqa: E402
 import cloud_customer_import  # noqa: E402
 import cloud_customer_web as ccw  # noqa: E402
 import cloud_job_web  # noqa: E402
@@ -82,6 +84,34 @@ class CustomerWebTest(unittest.TestCase):
                        orig_service='cloud-server', orig_serial='WA-TA-01'))
         self.assertEqual(self.buckets(), {})
 
+    def test_backed_up_data_and_detail_page(self):
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name',
+                       items='MSSQL Express\r\n  Payroll   DB \n\n', retention='30 วัน', note='<i>x</i>',
+                       orig_service='cloud-server', orig_serial='WA-TA-00'))
+        info = ccw.extra_info('cloud-server', 'WA-TA-00')[('cloud-server', 'WA-TA-00')]
+        self.assertEqual((info['items'], info['retention']), ('MSSQL Express\nPayroll DB', '30 วัน'))
+        # renaming the serial carries the details along
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-09', company='Old Name',
+                       items='MSSQL Express', orig_service='cloud-server', orig_serial='WA-TA-00'))
+        self.assertIn(('cloud-server', 'WA-TA-09'), ccw.extra_info())
+        self.assertNotIn(('cloud-server', 'WA-TA-00'), ccw.extra_info())
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'ข้อมูลที่สำรอง'):
+            ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-09', company='x', items='y' * 1001,
+                           orig_service='cloud-server', orig_serial='WA-TA-09'))
+        day = date(2026, 12, 10)
+        docs = {'2026-12-10': {'checked_at': '2026-12-11T06:15:00+07:00', 'rows': [
+            {'serial': 'WA-TA-09', 'name': 'Old Name', 'status': 'pass', 'detail': 'ok',
+             'backup': {'bucket': 'cs.wak', 'key': 'db/<b>.bak', 'size': 1048576, 'files': 3, 'total': 3145728,
+                        'modified': '2026-12-10T02:00:00+07:00'}}]}}
+        with mock.patch.object(ccd.cloud_check_history, 'read', lambda s, d: docs.get(d)):
+            hist = ccd.history('cloud-server', 'WA-TA-09', day, read=lambda s, d: docs.get(d))
+            self.assertEqual(hist[0][1]['backup']['bucket'], 'cs.wak')
+            html = ccd.body('cloud-server', 'WA-TA-09', day, str)
+        for words in ('MSSQL Express', 'cs.wak', '1.0 MB', '3.0 MB', 'db/&lt;b&gt;.bak', 'ข้อมูลที่สำรอง'):
+            self.assertIn(words, html)
+        self.assertNotIn('<b>.bak', html)
+        self.assertIsNone(ccd.body('cloud-server', 'NOPE-1', day, str))
+
     def test_validation(self):
         for fields, words in [(dict(serial='bad serial!', company='x'), 'Serial'),
                               (dict(serial='OK-1', company=''), 'ชื่อลูกค้า'),
@@ -130,6 +160,16 @@ class CustomerWebTest(unittest.TestCase):
             self.assertIn('เพิ่ม H-1', page)
             self.assertIn('id="cust-dlg"', page)
             self.assertIn('data-cust-edit=', page)
+            status, _, detail = (lambda r: (r.status, None, r.read().decode()))(
+                opener.open(base + '/customer?service=cloud-server&serial=H-1&date=2026-12-10'))
+            self.assertEqual(status, 200)
+            self.assertIn('&lt;b&gt;Co&lt;/b&gt;', detail)
+            for bad in ('/customer?service=x&serial=H-1', '/customer?service=cloud-server&serial=NOPE-9'):
+                try:
+                    opener.open(base + bad)
+                    self.fail(bad)
+                except urllib.error.HTTPError as e:
+                    self.assertIn(e.code, (400, 404))
             self.assertNotIn('<b>Co</b>', page)
             self.assertEqual(post({**ok, 'serial': 'H-2', 'token': 'stale'})[0], 400)
             self.assertEqual(post({**ok, 'serial': 'H-3'}, origin='https://evil.example')[0], 400)

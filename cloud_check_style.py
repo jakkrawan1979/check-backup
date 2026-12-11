@@ -335,6 +335,28 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
 .cust-fields .wide{grid-column:1/-1}
 .cust-form .dialog-actions .grow{flex:1}
 @media (max-width:560px){.cust-fields{grid-template-columns:1fr}}
+textarea{font:inherit;color:var(--ink);padding:8px 12px;border:1px solid #cdd6e0;border-radius:var(--r-md);background:#fff;width:100%;resize:vertical}
+.customer-page .wrap{display:grid;gap:18px;padding-top:22px;padding-bottom:30px}
+.customer-page h2{font-size:1.1rem;margin:0 0 12px}
+.customer-page h2 small{font-weight:400;color:var(--muted);font-size:.85rem}
+.crumb{margin:0}
+.crumb a{color:var(--teal-dark);font-weight:600;text-decoration:none}
+.customer-title{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px}
+.customer-title h1{font-size:1.5rem;margin:2px 0 4px;overflow-wrap:anywhere}
+.eyebrow{margin:0;color:var(--teal-dark);font-weight:700;font-size:.85rem}
+.customer-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.customer-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.customer-grid>.panel{margin:0}
+dl.facts{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin:0}
+dl.facts dt{color:var(--muted)}
+dl.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+dl.facts ul{margin:0;padding-left:18px}
+dl.facts code,.customer-page code{font-size:.85rem;background:var(--bg);padding:1px 6px;border-radius:6px;overflow-wrap:anywhere}
+.reason{color:var(--fail);font-size:.9rem}
+.sizebar{display:block;height:5px;background:var(--bg);border-radius:3px;margin-top:4px;min-width:60px}
+.sizebar i{display:block;height:100%;background:var(--teal);border-radius:3px}
+@media (max-width:900px){.customer-grid{grid-template-columns:1fr}}
+@media (max-width:560px){dl.facts{grid-template-columns:1fr;gap:2px}dl.facts dd{margin-bottom:8px}}
 .settings fieldset{grid-column:1/-1;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px 16px;margin:0;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end}
 .settings legend{font-weight:700;padding:0 6px;max-width:100%;white-space:normal}
 .settings legend small{color:var(--muted);font-weight:400}
