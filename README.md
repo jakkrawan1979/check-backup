@@ -43,7 +43,7 @@ Open http://127.0.0.1:9187/ . Demo customers are invented.
    `systemctl --user daemon-reload && systemctl --user restart cloud-check-web`.
 
 ## Install / update on the VM
-Run on the VM as the app user (e.g. `deploy`). It downloads this branch, runs the tests, backs up the
+Run on the VM as root or as the app user (e.g. `deploy`). It first finds the service (a `systemd --user` service of the folder owner, or a system service) and stops without changing anything if it cannot; then it downloads this branch, runs the tests, backs up the
 current `.py` files and `jobs.sqlite3` to `~/cloud-check/backups/<time>/`, installs, restarts the
 `cloud-check-web` user service, checks `/health`, and rolls back automatically if the check fails.
 `jobs.sqlite3` and the history folder are never modified.

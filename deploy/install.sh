@@ -1,25 +1,31 @@
 #!/usr/bin/env bash
-# Install or update the cloud-check web app on the VM (run as the app user, e.g. deploy).
+# Install or update the cloud-check web app on the VM. Run as root or as the app user (e.g. deploy).
 #
 #   bash install.sh
 #
 # What it does
-#   1. Downloads the code from GitHub into a temporary folder and runs the tests there.
-#   2. Backs up the current .py files and jobs.sqlite3 into $APP_DIR/backups/<timestamp>/.
-#   3. Copies the new .py files into $APP_DIR (jobs.sqlite3 and history/ are never touched).
-#   4. Restarts the user-level systemd service and checks /health and the dashboard.
-#   5. If the check fails, puts the previous files back and restarts again.
+#   1. Finds how the app is started (systemd --user service of the folder's owner, or a system
+#      service) BEFORE touching anything; stops with a diagnosis if it cannot tell.
+#   2. Downloads the code from GitHub into a temporary folder and runs the tests there.
+#   3. Backs up the current .py files and jobs.sqlite3 into $APP_DIR/backups/<timestamp>/.
+#   4. Copies the new .py files into $APP_DIR, owned by the folder's owner
+#      (jobs.sqlite3 and history/ are never touched).
+#   5. Restarts the service and checks /health and the dashboard.
+#   6. If anything after step 4 fails, puts the previous files back and restarts again.
 #
 # Settings (environment variables)
-#   APP_DIR     folder the service runs from          (default: $HOME/cloud-check)
-#   SERVICE     systemd --user service name            (default: cloud-check-web)
-#   BRANCH      git branch to install                  (default: claude/sweet-maxwell-ut8jh4)
-#   PORT        port the app listens on                (default: 9187)
+#   APP_DIR     folder the app runs from    (default: $HOME/cloud-check, else /home/deploy/cloud-check)
+#   SERVICE     systemd unit name           (default: cloud-check-web)
+#   BRANCH      git branch to install       (default: claude/sweet-maxwell-ut8jh4)
+#   PORT        port the app listens on     (default: 9187)
 #   SOURCE_DIR  install from this local folder instead of downloading from GitHub
 #   NO_RESTART  set to 1 to only copy files (no restart / health check)
 set -euo pipefail
 
-APP_DIR=${APP_DIR:-$HOME/cloud-check}
+if [ -z "${APP_DIR:-}" ]; then
+  APP_DIR=$HOME/cloud-check
+  [ -d "$APP_DIR" ] || APP_DIR=/home/deploy/cloud-check
+fi
 SERVICE=${SERVICE:-cloud-check-web}
 BRANCH=${BRANCH:-claude/sweet-maxwell-ut8jh4}
 PORT=${PORT:-9187}
@@ -30,11 +36,72 @@ say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 command -v python3 >/dev/null || die "python3 not found"
-python3 - <<'PY' || die "Python 3.8 or newer is required"
-import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)
-PY
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' || die "Python 3.8 or newer is required"
 python3 -c 'import sys; sys.version_info < (3, 10) and print("WARNING: tested on Python 3.10+, this VM has", sys.version.split()[0])'
 [ -d "$APP_DIR" ] || die "APP_DIR $APP_DIR does not exist (set APP_DIR=/path/to/cloud-check)"
+
+OWNER=$(stat -c %U "$APP_DIR")
+GROUP=$(stat -c %G "$APP_DIR")
+IS_ROOT=0; [ "$(id -u)" = 0 ] && IS_ROOT=1
+if [ "$IS_ROOT" = 0 ] && [ "$OWNER" != "$(id -un)" ]; then
+  die "$APP_DIR belongs to $OWNER; run this as $OWNER or as root"
+fi
+
+# systemctl --user for the folder's owner, also when this script runs as root.
+user_systemctl() {
+  if [ "$IS_ROOT" = 1 ] && [ "$OWNER" != root ]; then
+    local uid; uid=$(id -u "$OWNER")
+    runuser -u "$OWNER" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user "$@"
+  else
+    systemctl --user "$@"
+  fi
+}
+
+diagnose() {
+  echo
+  echo "--- How is the app running now? ---"
+  echo "Process using port $PORT:"
+  (ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null) | grep -E ":$PORT\b" || echo "  (nothing listening on $PORT)"
+  echo "cloud_check_web processes:"
+  ps -eo user,pid,ppid,cmd | grep '[c]loud_check_web' || echo "  (none)"
+  echo "System units matching 'cloud':"
+  systemctl list-units --all --no-legend 2>/dev/null | grep -i cloud || echo "  (none)"
+  echo "User units of $OWNER matching 'cloud':"
+  user_systemctl list-units --all --no-legend 2>/dev/null | grep -i cloud || echo "  (none, or $OWNER has no running user manager)"
+  echo "-----------------------------------"
+}
+
+MODE=
+if [ "${NO_RESTART:-0}" = 1 ]; then
+  MODE=none
+elif user_systemctl cat "$SERVICE" >/dev/null 2>&1; then
+  MODE=user
+elif systemctl cat "$SERVICE" >/dev/null 2>&1; then
+  MODE=system
+  if [ "$IS_ROOT" = 0 ] && ! sudo -n true 2>/dev/null; then
+    die "$SERVICE is a system service; run this script as root (sudo bash install.sh)"
+  fi
+else
+  diagnose
+  die "no systemd service named '$SERVICE' found (user service of $OWNER or system service). Nothing was changed.
+Re-run with SERVICE=<name> using a unit listed above, or send this output for help."
+fi
+say "App folder $APP_DIR (owner $OWNER), service $SERVICE ($MODE)"
+
+restart_service() {
+  case $MODE in
+    user) user_systemctl restart "$SERVICE" ;;
+    system) if [ "$IS_ROOT" = 1 ]; then systemctl restart "$SERVICE"; else sudo -n systemctl restart "$SERVICE"; fi ;;
+    none) return 0 ;;
+  esac
+}
+service_logs() {
+  case $MODE in
+    user) user_systemctl status "$SERVICE" --no-pager -n 20 2>/dev/null || true ;;
+    system) journalctl -u "$SERVICE" -n 30 --no-pager 2>/dev/null || true ;;
+  esac
+}
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -72,24 +139,28 @@ src.backup(dst); dst.close(); src.close()
 PY
   chmod 600 "$BACKUP/jobs.sqlite3"
 fi
+[ "$IS_ROOT" = 1 ] && chown -R "$OWNER:$GROUP" "$APP_DIR/backups"
 
 restore() {
   say "Rolling back to $BACKUP"
   for f in "${FILES[@]}"; do [ -f "$BACKUP/$f" ] && cp -p "$BACKUP/$f" "$APP_DIR/$f"; done
-  systemctl --user restart "$SERVICE" || true
+  restart_service || true
 }
 
 say "Installing new files into $APP_DIR"
-for f in "${FILES[@]}"; do install -m 0644 "$SRC/$f" "$APP_DIR/$f"; done
+OWN=(); [ "$IS_ROOT" = 1 ] && OWN=(-o "$OWNER" -g "$GROUP")
+for f in "${FILES[@]}"; do install -m 0644 "${OWN[@]}" "$SRC/$f" "$APP_DIR/$f"; done
 rm -rf "$APP_DIR/__pycache__"
-install -m 0644 "$SRC/cloud-check-web.service" "$APP_DIR/cloud-check-web.service.example"
+install -m 0644 "${OWN[@]}" "$SRC/cloud-check-web.service" "$APP_DIR/cloud-check-web.service.example"
 
-if [ "${NO_RESTART:-0}" = 1 ]; then
+if [ "$MODE" = none ]; then
   say "Files installed (NO_RESTART=1, service not restarted)"; exit 0
 fi
 
 say "Restarting $SERVICE"
-systemctl --user restart "$SERVICE" || { restore; die "could not restart $SERVICE (check: systemctl --user status $SERVICE)"; }
+if ! restart_service; then
+  service_logs; restore; die "could not restart $SERVICE; previous version restored"
+fi
 
 check() {
   python3 - "$PORT" <<'PY'
@@ -107,6 +178,6 @@ for i in $(seq 1 15); do
   fi
   sleep 1
 done
-journalctl --user -u "$SERVICE" -n 30 --no-pager 2>/dev/null || true
+service_logs
 restore
 die "health check failed after restart; previous version restored"
