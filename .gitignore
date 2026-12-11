@@ -1,0 +1,9 @@
+# Never commit live data or customer records
+jobs.sqlite3
+*.sqlite3
+*.sql
+history/
+data/
+demo-data/
+__pycache__/
+*.pyc

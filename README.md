@@ -1,26 +1,54 @@
-# Cloud check web — source code
+# Cloud check web
 
-Source snapshot from the deployed application on 10.0.0.241. Standard-library Python; no Flask required.
+แดชบอร์ดผลตรวจสำรองข้อมูล Cloud-Server และ Cloud-Backup รายวัน
+Daily backup-check dashboard. Python standard library only — no Flask, no build step.
+
+## What changed in this version (ปรับปรุงล่าสุด)
+- **New layout**: sticky top bar with previous/next day buttons, Thai Buddhist-era dates,
+  one panel per service with a per-customer "tape" (one cell per customer, red = failed) so failures show at a glance.
+- **ต้องตามต่อ** block lists every failed customer with the reason before the full tables.
+- Client-side search plus **ทั้งหมด / ไม่ผ่าน / ผ่าน** filters on the automatic results and the ledger; failed rows sort first.
+- Period summaries (day / month / year) with pass-rate bars; monthly table links each day.
+- Manual entry form: Cloud-Backup-only fields hide for Cloud-Server, and the confirm dialog lists exactly what will be saved.
+- Clear Thai error pages (e.g. stale form after a restart, missing field) instead of bare `400`.
+- Dark mode, mobile layout, print stylesheet, keyboard focus, skip link, reduced-motion support.
+- Security: CSP with per-request script nonce, `X-Frame-Options: DENY`, `noindex`, `Cache-Control: no-store`,
+  LIKE wildcards escaped in search, read-only DB connection for page views.
+- `CLOUD_CHECK_HOST`, `CLOUD_CHECK_PORT`, `CLOUD_CHECK_DB` environment variables (defaults: `127.0.0.1`, `9187`, `./jobs.sqlite3`).
+- Automated tests (`tests/`) and GitHub Actions CI; fictional demo data generator (`tools/make_demo_data.py`).
 
 ## Files
-- `cloud_check_web.py`: HTTP routes, dashboard, filters, automatic-check result cards.
-- `cloud_check_style.py`: CSS and responsive/print styling.
-- `cloud_check_ui.py`: tabs, dropdown interactions, confirmation dialog, success toast.
-- `cloud_job_web.py`: historical/manual ledger rendering, validation, POST handler.
-- `cloud_job_import.py`: import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
-- `cloud_check_history.py`: automatic daily JSON history storage/reader.
-- `cloud-check-web.service`: example user-level systemd service for account `deploy` on 10.0.0.241.
+- `cloud_check_web.py` — HTTP server, routes, dashboard page, error pages, security headers.
+- `cloud_check_style.py` — CSS (light/dark, responsive, print).
+- `cloud_check_ui.py` — tabs, table filters, confirm dialog, toast (inline, nonce-tagged).
+- `cloud_job_web.py` — ledger summaries, manual entry form, POST validation.
+- `cloud_job_import.py` — import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
+- `cloud_check_history.py` — automatic daily JSON history writer/reader (used by the Cron scripts).
+- `cloud-check-web.service` — example user-level systemd unit.
 
-## Run locally
-1. Put the six Python files in one directory.
-2. From that directory run `python3 cloud_check_web.py`.
-3. Browse `http://127.0.0.1:9187/` on the same machine. The server binds localhost only.
-4. The historical ledger reads `jobs.sqlite3` beside the source files. This ZIP does **not** include the live DB or customer data. Without it the historical ledger shows an empty-state; the automatic-check history looks for JSON files under the default `../data/cloud-check-history/` or `CLOUD_CHECK_DATA_DIR`.
-5. To rebuild the ledger, use both original SQL dumps (not included here): `python3 cloud_job_import.py CLOUD-SERVER-JOB.sql CLOUD-BACKUP-JOB.sql jobs.sqlite3`. The importer validates the original dumps' fixed row counts. Back up existing DB before rebuilding; do not overwrite a DB containing later manual entries.
-6. Install the example service only after adapting its absolute paths and user. The original Cron scripts are separate and publish sanitized JSON to the app's history folder; they are not bundled here.
+## Run locally with demo data
+```bash
+python3 tools/make_demo_data.py /tmp/cloud-demo
+CLOUD_CHECK_DATA_DIR=/tmp/cloud-demo/history CLOUD_CHECK_DB=/tmp/cloud-demo/jobs.sqlite3 python3 cloud_check_web.py
+```
+Open http://127.0.0.1:9187/ . Demo customers are invented.
+
+## Run with real data
+1. Copy the Python files to one directory (e.g. `/home/deploy/cloud-check`).
+2. The ledger reads `jobs.sqlite3` beside the code (or `CLOUD_CHECK_DB`). Rebuild from the original dumps with
+   `python3 cloud_job_import.py CLOUD-SERVER-JOB.sql CLOUD-BACKUP-JOB.sql jobs.sqlite3`.
+   Back up first; never overwrite a DB that holds later manual entries.
+3. Automatic-check history is read from `CLOUD_CHECK_DATA_DIR` (default `../data/cloud-check-history/`).
+4. Adapt paths/user in `cloud-check-web.service`, then
+   `systemctl --user daemon-reload && systemctl --user restart cloud-check-web`.
+
+## Tests
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ## Security
-The app currently has **no user login**. The form token and confirmation dialog are not authentication. Never publish its customer records or write form directly to the internet. Protect `check-backup.allinonesoft.work` with Cloudflare Access or equivalent, or remove the public Tunnel hostname and use an SSH tunnel. Keep `jobs.sqlite3` and original SQL dumps private; never place them in a public source repository.
-
-## Source identity
-This archive contains code/config only; no credentials, SSH keys, real database, original SQL exports, or customer records. Compare the included SHA256SUMS file for integrity.
+The app has **no user login**; the form token and confirm dialog are not authentication. It binds to localhost by default.
+Protect any public hostname with Cloudflare Access (or equivalent), or use an SSH tunnel only.
+This repository is public: never commit `jobs.sqlite3`, the original SQL dumps, history JSON or any customer data
+(`.gitignore` blocks the usual file names).

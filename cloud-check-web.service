@@ -6,6 +6,8 @@ After=network.target
 Type=simple
 WorkingDirectory=/home/deploy/cloud-check
 Environment=CLOUD_CHECK_DATA_DIR=/home/deploy/cloud-check/history
+Environment=CLOUD_CHECK_HOST=127.0.0.1
+Environment=CLOUD_CHECK_PORT=9187
 ExecStart=/usr/bin/python3 /home/deploy/cloud-check/cloud_check_web.py
 Restart=on-failure
 RestartSec=5

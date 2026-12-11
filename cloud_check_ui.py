@@ -1,47 +1,127 @@
-"""Accessible interactions for the cloud-check dashboard."""
-SCRIPT = '''<dialog id="entry-confirm" aria-labelledby="entry-confirm-title"><h2 id="entry-confirm-title">ยืนยันการบันทึก</h2><p>ต้องการบันทึกผลตรวจรายการนี้ใช่หรือไม่?</p><div class="dialog-actions"><button type="button" id="entry-cancel">กลับไปแก้ไข</button><button type="button" id="entry-accept">ยืนยันบันทึก</button></div></dialog>
-<div id="save-toast" role="status" aria-live="polite" hidden>บันทึกรายการเรียบร้อยแล้ว</div>
-<script>
+"""Accessible interactions for the cloud-check dashboard (no external JS)."""
+
+_DIALOG = '''<dialog id="entry-confirm" aria-labelledby="entry-confirm-title">
+<h2 id="entry-confirm-title">ตรวจสอบก่อนบันทึก</h2>
+<p>ข้อมูลที่จะบันทึก:</p>
+<dl id="entry-confirm-list"></dl>
+<div class="dialog-actions"><button type="button" class="quiet" id="entry-cancel">กลับไปแก้ไข</button><button type="button" id="entry-accept">บันทึกรายการ</button></div>
+</dialog>
+<div id="save-toast" class="toast" role="status" aria-live="polite" hidden>บันทึกรายการแล้ว</div>'''
+
+_JS = r'''
 (() => {
-  const tabs=[...document.querySelectorAll('.period-tabs [role="tab"]')];
-  function select(tab){
-    tabs.forEach(t=>{
-      const active=t===tab;
-      t.setAttribute('aria-selected',String(active));
-      t.tabIndex=active?0:-1;
-      const panel=document.getElementById(t.getAttribute('aria-controls'));
-      if(panel) panel.hidden=!active;
-    });
-  }
-  tabs.forEach((t,i)=>{
-    t.addEventListener('click',()=>select(t));
-    t.addEventListener('keydown',e=>{
-      if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  /* Period tabs (WAI-ARIA tabs pattern) */
+  const tabs = $$('.tabs [role="tab"]');
+  const select = tab => tabs.forEach(t => {
+    const on = t === tab;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+    const panel = document.getElementById(t.getAttribute('aria-controls'));
+    if (panel) panel.hidden = !on;
+  });
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => select(t));
+    t.addEventListener('keydown', e => {
+      const keys = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1};
+      if (!(e.key in keys)) return;
       e.preventDefault();
-      const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
-      select(tabs[next]);tabs[next].focus();
+      const next = tabs[(keys[e.key] + tabs.length) % tabs.length];
+      select(next); next.focus();
     });
   });
-  if(tabs.length) select(tabs[0]);
-  document.querySelectorAll('a[href="#manual"]').forEach(link=>link.addEventListener('click',()=>{
-    const details=document.querySelector('#manual details');if(details)details.open=true;
-  }));
-  const form=document.querySelector('#manual form'),dialog=document.getElementById('entry-confirm');
-  if(form && dialog){
-    form.addEventListener('submit',e=>{
-      if(!form.checkValidity())return;
-      e.preventDefault();
-      if(typeof dialog.showModal==='function')dialog.showModal();
-      else if(window.confirm('ยืนยันการบันทึกรายการนี้?'))form.submit();
+  if (tabs.length) select(tabs[0]);
+
+  /* Client-side table filter: text + pass/fail chips */
+  $$('[data-filter-for]').forEach(bar => {
+    const scope = document.getElementById(bar.dataset.filterFor);
+    if (!scope) return;
+    const input = $('input[type=search]', bar);
+    const chips = $$('.chips button', bar);
+    const count = $('[data-count]', bar);
+    let mode = 'all';
+    const apply = () => {
+      const q = (input ? input.value : '').trim().toLocaleLowerCase('th');
+      let shown = 0;
+      $$('tbody tr[data-status]', scope).forEach(tr => {
+        const okText = !q || tr.textContent.toLocaleLowerCase('th').includes(q);
+        const okMode = mode === 'all' || tr.dataset.status === mode;
+        tr.hidden = !(okText && okMode);
+        if (!tr.hidden) shown++;
+      });
+      $$('.service-table', scope).forEach(t => {
+        const visible = $$('tbody tr[data-status]:not([hidden])', t).length;
+        const none = $('.noresult', t);
+        if (none) none.hidden = visible > 0;
+      });
+      if (count) count.textContent = 'แสดง ' + shown + ' รายการ';
+    };
+    chips.forEach(c => c.addEventListener('click', () => {
+      mode = c.dataset.mode;
+      chips.forEach(x => x.setAttribute('aria-pressed', String(x === c)));
+      apply();
+    }));
+    if (input) input.addEventListener('input', apply);
+    apply();
+  });
+
+  /* Open the entry form when linked to it */
+  const openEntry = () => { const d = $('#manual details'); if (d) d.open = true; };
+  $$('a[href="#manual"]').forEach(a => a.addEventListener('click', openEntry));
+  if (location.hash === '#manual') openEntry();
+
+  /* Cloud-Backup-only fields */
+  const form = $('#manual form');
+  if (form) {
+    const service = form.elements.service;
+    const sync = () => $$('.backup-only', form).forEach(el => {
+      const show = service.value === 'cloud-backup';
+      el.hidden = !show;
+      $$('input', el).forEach(i => { i.disabled = !show; });
     });
-    document.getElementById('entry-cancel').addEventListener('click',()=>dialog.close());
-    document.getElementById('entry-accept').addEventListener('click',()=>{dialog.close();form.submit()});
+    service.addEventListener('change', sync);
+    sync();
   }
-  const params=new URLSearchParams(location.search);
-  if(params.get('saved')==='1'){
-    const toast=document.getElementById('save-toast');toast.hidden=false;
-    setTimeout(()=>toast.hidden=true,5000);
-    params.delete('saved');history.replaceState(null,'',location.pathname+(params.size?'?'+params:'')+location.hash);
+
+  /* Confirmation dialog listing what will be saved */
+  const dialog = $('#entry-confirm');
+  if (form && dialog) {
+    form.addEventListener('submit', e => {
+      if (!form.checkValidity()) return;
+      e.preventDefault();
+      const list = $('#entry-confirm-list');
+      list.replaceChildren();
+      $$('label', form).forEach(label => {
+        const field = $('input,select', label);
+        if (!field || field.disabled || !field.value) return;
+        const dt = document.createElement('dt');
+        dt.textContent = label.firstChild.textContent.trim();
+        const dd = document.createElement('dd');
+        dd.textContent = field.tagName === 'SELECT' ? field.selectedOptions[0].textContent : field.value;
+        list.append(dt, dd);
+      });
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else if (window.confirm('ยืนยันการบันทึกรายการนี้?')) form.submit();
+    });
+    $('#entry-cancel').addEventListener('click', () => dialog.close());
+    $('#entry-accept').addEventListener('click', () => { dialog.close(); form.submit(); });
+  }
+
+  /* Toast after a successful save */
+  const params = new URLSearchParams(location.search);
+  if (params.get('saved') === '1') {
+    const toast = $('#save-toast');
+    toast.hidden = false;
+    setTimeout(() => { toast.hidden = true; }, 5000);
+    params.delete('saved');
+    history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
   }
 })();
-</script>'''
+'''
+
+
+def script(nonce):
+    """Return the dialog markup plus the inline script tagged with a CSP nonce."""
+    return f'{_DIALOG}<script nonce="{nonce}">{_JS}</script>'
