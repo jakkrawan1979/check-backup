@@ -38,6 +38,7 @@ from pathlib import Path
 import cloud_check_history
 import cloud_job_import
 import cloud_notify
+import cloud_settings
 
 BKK = timezone(timedelta(hours=7))
 SERVICES = ('cloud-server', 'cloud-backup')
@@ -464,10 +465,28 @@ def main(argv=None):
     parser.add_argument('--service', choices=SERVICES, action='append', help='only this service (repeatable)')
     parser.add_argument('--dry-run', action='store_true', help='print results only; write nothing, notify nobody')
     parser.add_argument('--test-notify', action='store_true', help='send a test message to Discord / e-mail and exit')
+    parser.add_argument('--scheduled', action='store_true',
+                        help='run only if one of the times in "schedule" has come (the timer calls this every 5 minutes)')
     args = parser.parse_args(argv)
+    raw = json.loads(Path(args.config).read_text(encoding='utf-8'))
     if args.test_notify:
-        return test_notify(json.loads(Path(args.config).read_text(encoding='utf-8')))
-    return run(load_config(args.config), args.db, tuple(args.service or SERVICES), args.dry_run)
+        return test_notify(raw)
+    keys = []
+    if args.scheduled:
+        now = datetime.now(timezone.utc)
+        state = cloud_settings.read_state(args.config)
+        keys = cloud_settings.due(cloud_settings.schedule(raw), now, set(state.get('done') or []))
+        if 'done' not in state:                          # first tick after install: start with the next time
+            cloud_settings.mark_done(keys, args.config, ran=False)
+            return 0
+        if not keys:
+            return 0
+        print('รอบตามเวลา: ' + ', '.join(keys))
+        cloud_settings.mark_done(keys, args.config)      # before running: a crash must not retry every 5 minutes
+    code = run(load_config(args.config), args.db, tuple(args.service or SERVICES), args.dry_run)
+    if not args.dry_run and not args.scheduled:
+        cloud_settings.mark_done([], args.config)        # records last_run for a manual run
+    return code
 
 
 if __name__ == '__main__':

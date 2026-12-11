@@ -9,7 +9,9 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import json
 
+import cloud_alerts
 import cloud_job_web
+import cloud_settings_web
 import cloud_stats
 from cloud_check_history import DATA_DIR, read
 from cloud_check_style import STYLE
@@ -29,6 +31,7 @@ def _svg(path, extra=''):
 
 
 ICON = {
+    'bell': _svg('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'),
     'logo': _svg('<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10a4 4 0 0 1 0 8z"/><path d="m9.5 13.5 2 2 3.5-3.5"/>'),
     'server': _svg('<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>'
                    '<path d="M7 7.5h.01M7 16.5h.01"/>'),
@@ -76,8 +79,10 @@ def _navbar():
 <a href="#customers">แฟ้มหลักลูกค้า<small>สถานะวันนี้ของลูกค้าทุกราย</small></a>
 <a href="#charts">กราฟ วัน เดือน ปี<small>แนวโน้มผ่าน/ไม่ผ่าน</small></a>
 <a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
-<a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a></div></details>
+<a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a>
+<a href="#settings">ตั้งค่าเวลาและแจ้งเตือน<small>เวลาตรวจ · Discord · อีเมล</small></a></div></details>
 <a href="#customers">ลูกค้า</a></nav>
+{cloud_alerts.bell(today_bkk(), thai_date, ICON['bell'])}
 <button type="button" class="btn btn-quiet btn-sm" data-print aria-label="พิมพ์รายงาน" aria-haspopup="dialog">{ICON['print']}<span class="lbl"> พิมพ์</span></button>
 <a class="btn btn-outline btn-sm" href="#manual" aria-label="ลงรายการ">{ICON['plus']}<span class="lbl"> ลงรายการ</span></a>
 </div></header>'''
@@ -272,7 +277,7 @@ def page(title, body, nonce=''):
 {_navbar()}{body}{FOOTER}{script(nonce) if nonce else ''}</body></html>'''
 
 
-def render(day, query='', nonce=''):
+def render(day, query='', nonce='', notice=None):
     """Render the full dashboard for a `datetime.date`."""
     iso = day.isoformat()
     results = [((service, label), read(service, iso)) for service, label in SERVICES]
@@ -297,6 +302,7 @@ def render(day, query='', nonce=''):
 {_part('customers', _head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก') + cloud_job_web.customers_section(iso, statuses, master))}
 {_part('records', _head('สรุปรายการบันทึก') + records)}
 <div class="no-print">{_head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') if manual else ''}{manual}
+{_head('ตั้งค่าเวลาตรวจและการแจ้งเตือน', 'ระบบตรวจ AWS / IDrive e2 เองตามเวลาที่กำหนด และแจ้งผลทาง Discord หรืออีเมล')}{cloud_settings_web.section(notice)}
 {_head('วันที่มีผลตรวจ', f'{HISTORY_DAYS} วันล่าสุด')}{_history(day)}</div>
 </div></main>{_print_dialog()}'''
     return page(f'ผลตรวจ Cloud {thai_date(day)}', body, nonce).encode('utf-8')
@@ -346,10 +352,13 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ''
 
     def do_POST(self):
-        if urlsplit(self.path).path != '/entry':
+        path = urlsplit(self.path).path
+        if path == '/entry':
+            cloud_job_web.handle_post(self, send_error_page)
+        elif path == '/settings':
+            cloud_settings_web.handle_post(self, send_error_page)
+        else:
             send_error_page(self, 404, 'ไม่พบหน้านี้', 'ตรวจสอบที่อยู่อีกครั้ง หรือกลับไปหน้าผลตรวจ')
-            return
-        cloud_job_web.handle_post(self, send_error_page)
 
     def do_GET(self):
         url = urlsplit(self.path)
@@ -367,7 +376,9 @@ class Handler(BaseHTTPRequestHandler):
             send_error_page(self, 400, 'วันที่ไม่ถูกต้อง', 'ใช้รูปแบบ ปปปป-ดด-วว เช่น 2026-12-10')
             return
         nonce = secrets.token_urlsafe(16)
-        send_page(self, 200, render(day, args.get('q', [''])[0][:100], nonce), nonce=nonce)
+        notice = args.get('notice', [''])[0]
+        notice = notice if re.fullmatch(r'[A-Za-z0-9_-]{1,20}', notice) else None
+        send_page(self, 200, render(day, args.get('q', [''])[0][:100], nonce, notice), nonce=nonce)
 
     do_HEAD = do_GET
 

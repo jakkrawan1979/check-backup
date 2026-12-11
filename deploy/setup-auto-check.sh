@@ -216,17 +216,17 @@ Type=oneshot
 WorkingDirectory=$APP_DIR
 EnvironmentFile=$ENV_FILE
 Environment=CLOUD_CHECK_DATA_DIR=$DATA_DIR
-ExecStart=/usr/bin/env python3 $APP_DIR/cloud_auto_check.py --config $APP_DIR/auto_check.json $APP_DIR/jobs.sqlite3
+ExecStart=/usr/bin/env python3 $APP_DIR/cloud_auto_check.py --config $APP_DIR/auto_check.json $APP_DIR/jobs.sqlite3 --scheduled
 SuccessExitStatus=1
 EOF
 as_owner sh -c "cat > '$UNIT_DIR/$UNIT.timer'" <<EOF
 [Unit]
-Description=Run the Cloud Check automatic backup check ($SCHEDULE Asia/Bangkok)
+Description=Cloud Check: look every 5 minutes whether a scheduled check time (auto_check.json "schedule") has come
 
 [Timer]
-$(for t in ${SCHEDULE//,/ }; do echo "OnCalendar=*-*-* $t:00 Asia/Bangkok"; done)
+OnCalendar=*:0/5
 Persistent=true
-RandomizedDelaySec=120
+AccuracySec=30s
 
 [Install]
 WantedBy=timers.target
@@ -234,6 +234,7 @@ EOF
 if [ "$IS_ROOT" = 1 ]; then loginctl enable-linger "$OWNER" || true; fi
 user_systemctl daemon-reload
 user_systemctl enable --now "$UNIT.timer"
+user_systemctl restart "$UNIT.timer"   # pick up a changed OnCalendar on re-runs
 say "Timer installed:"
 user_systemctl list-timers "$UNIT.timer" --no-pager || true
 
@@ -259,5 +260,6 @@ if [ -n "$N_HOOK" ] || [ -n "$M_HOST" ]; then
   fi
 fi
 echo
-echo "Run a real check now:   systemctl --user start $UNIT   (as $OWNER)"
+echo "Check times ($SCHEDULE) can be changed later on the web page: menu → ตั้งค่าเวลาและแจ้งเตือน"
+echo "Run a real check now:   cd $APP_DIR && set -a && . ./auto-check.env && set +a && python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3   (as $OWNER)"
 echo "See the last run:       journalctl --user -u $UNIT -n 50   (as $OWNER)"

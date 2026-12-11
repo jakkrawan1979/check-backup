@@ -6,7 +6,9 @@ _DIALOG = '''<dialog id="entry-confirm" aria-labelledby="entry-confirm-title">
 <div class="dialog-actions"><button type="button" class="btn btn-quiet" id="entry-cancel">กลับไปแก้ไข</button><button type="button" class="btn btn-primary" id="entry-accept">บันทึกรายการ</button></div>
 </dialog>
 <div id="save-toast" class="toast" role="status" aria-live="polite" hidden><span class="tick" aria-hidden="true">
-<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>บันทึกรายการแล้ว</div>'''
+<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>บันทึกรายการแล้ว</div>
+<div id="alert-toast" class="alert-toast" role="status" aria-live="polite" hidden><div><b data-toast-title></b><small data-toast-text></small></div>
+<a class="btn btn-sm btn-teal" data-toast-link href="#attention">ดูรายละเอียด</a><button type="button" class="toast-x" data-toast-close aria-label="ปิดการแจ้งเตือน">×</button></div>'''
 
 _JS = r'''
 (() => {
@@ -19,6 +21,45 @@ _JS = r'''
     d.addEventListener('keydown', e => { if (e.key === 'Escape' && d.open) { d.open = false; $('summary', d).focus(); } });
     $$('a', d).forEach(a => a.addEventListener('click', () => { d.open = false; }));
   });
+
+  /* Daily in-page notifications: unread badge on the bell + one toast per new problem day */
+  (() => {
+    const box = $('[data-alerts]');
+    if (!box) return;
+    const KEY = 'cc-alerts-seen';
+    let seen;
+    try { seen = new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch (e) { seen = new Set(); }
+    const items = $$('[data-alert-key]', box);
+    const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...seen].slice(-100))); } catch (e) {} };
+    const badge = $('[data-alert-badge]', box);
+    const paint = () => {
+      const unread = items.filter(a => a.dataset.alertLevel !== 'ok' && !seen.has(a.dataset.alertKey));
+      items.forEach(a => a.classList.toggle('unread', !seen.has(a.dataset.alertKey)));
+      badge.hidden = !unread.length;
+      badge.textContent = unread.length > 9 ? '9+' : String(unread.length);
+      return unread;
+    };
+    const readAll = () => { items.forEach(a => seen.add(a.dataset.alertKey)); save(); paint(); };
+    const unread = paint();
+    items.forEach(a => a.addEventListener('click', () => { seen.add(a.dataset.alertKey); save(); }));
+    const all = $('[data-alert-readall]', box);
+    if (all) all.addEventListener('click', e => { e.preventDefault(); readAll(); });
+    const toast = $('#alert-toast');
+    const newest = unread[0];
+    const shown = 'cc-alert-toasted';
+    let toasted = null;
+    try { toasted = sessionStorage.getItem(shown); } catch (e) {}
+    if (toast && newest && toasted !== newest.dataset.alertKey) {
+      $('[data-toast-title]', toast).textContent = $('b', newest).textContent;
+      $('[data-toast-text]', toast).textContent = $$('small', newest).map(x => x.textContent).join(' · ');
+      $('[data-toast-link]', toast).href = newest.getAttribute('href');
+      toast.hidden = false;
+      try { sessionStorage.setItem(shown, newest.dataset.alertKey); } catch (e) {}
+      const close = () => { toast.hidden = true; };
+      $('[data-toast-close]', toast).addEventListener('click', close);
+      $('[data-toast-link]', toast).addEventListener('click', () => { seen.add(newest.dataset.alertKey); save(); paint(); close(); });
+    }
+  })();
 
   /* Period tabs (WAI-ARIA tabs pattern) */
   const tabs = $$('[role="tablist"] [role="tab"]');

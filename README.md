@@ -8,6 +8,14 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
   date-picker card; icon cards with status badges; pill tabs; navy tooltips; teal-header confirm modal;
   white pill toast; navy footer. Long tables scroll inside their frame with a sticky header.
 - **Customer master list** (see below).
+- **Settings on the web page (ตั้งค่าเวลาและแจ้งเตือน)**: menu รายงาน → ตั้งค่าเวลาและแจ้งเตือน. Set up to 4 daily
+  check times, when to notify, the Discord webhook and the SMTP e-mail settings, then บันทึก or บันทึกและส่งข้อความทดสอบ.
+  New times apply within 5 minutes. The webhook and SMTP password are write-only: the page never shows them again
+  (leave blank to keep, tick เลิกใช้ Discord to remove). AWS / IDrive e2 keys cannot be seen or changed on the web.
+- **Daily in-page notifications (แจ้งเตือนหน้าเว็บรายวัน)**: a bell in the top bar lists one alert per day for the
+  last 14 days from the automatic-check history: red = customers failed or a service could not be checked,
+  amber = a service has no result that day, green = all passed. A red badge counts unread problem days, and a pop-up
+  shows the newest unread problem once per browser session. Unread state is kept in the browser (localStorage).
 - **Day / month / year charts (กราฟ วัน เดือน ปี)**: stacked pass/fail columns per service for the last 30 days,
   12 months or up to 10 years, from the ledger or the automatic checks; pass rate per range, hover/keyboard
   tooltips, and a table view under each chart. Drawn in plain SVG by the page itself (no chart library).
@@ -68,9 +76,12 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
 
 ### Schedule and notifications (เวลาตรวจ / แจ้งเตือน)
 - **Schedule**: `setup-auto-check.sh` asks for the check time(s), default `06:15`; several are allowed
-  (`06:15,18:00`). They are stored in `auto_check.json` (`schedule`) and installed as a systemd user timer
-  (Asia/Bangkok, catches up after downtime). To change the time later, run `setup-auto-check.sh` again and press
-  Enter for everything except the time.
+  (`06:15,18:00`). They are stored in `auto_check.json` (`schedule`). A systemd user timer runs
+  `cloud_auto_check.py --scheduled` every 5 minutes; it checks only when a scheduled time (Asia/Bangkok) has come and
+  has not run yet, and catches up a time missed by up to 6 hours. Each time runs once (`.auto-check-state.json`).
+  The first tick after installing only records the current time, so installing never triggers a surprise check.
+- **Change the time, Discord or e-mail later** on the web page (ตั้งค่าเวลาและแจ้งเตือน), or run
+  `setup-auto-check.sh` again.
 - **Notifications** (`cloud_notify.py`): after each real run (never on `--dry-run`) a summary goes to
   - **Discord**: a channel webhook (Channel settings → Integrations → Webhooks → Copy URL), stored as
     `DISCORD_WEBHOOK_URL` in `auto-check.env`; mentions are disabled, long lists are split into several messages;
@@ -140,7 +151,7 @@ check works, otherwise the two overwrite each other.
 - `cloud_customer_import.py` — import the customer master dumps into the `customers` table.
 - `cloud_job_import.py` — import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
 - `cloud_check_history.py` — automatic daily JSON history writer/reader (used by the Cron scripts).
-- `cloud_auto_check.py` — automatic check against AWS S3 / IDrive e2 (see above); `cloud_notify.py` — Discord / e-mail notifications; `deploy/setup-auto-check.sh`, `deploy/auto_check.example.json`.
+- `cloud_auto_check.py` — automatic check against AWS S3 / IDrive e2 (see above); `cloud_notify.py` — Discord / e-mail notifications; `cloud_settings.py` / `cloud_settings_web.py` — schedule, settings files and the web settings form; `cloud_alerts.py` — daily in-page alerts (bell); `deploy/setup-auto-check.sh`, `deploy/auto_check.example.json`.
 - `cloud-check-web.service` — example user-level systemd unit.
 
 ## Run locally with demo data
@@ -181,3 +192,5 @@ The app has **no user login**; the form token and confirm dialog are not authent
 Protect any public hostname with Cloudflare Access (or equivalent), or use an SSH tunnel only.
 This repository is public: never commit `jobs.sqlite3`, the original SQL dumps, history JSON or any customer data
 (`.gitignore` blocks the usual file names).
+The settings form can change where notifications (which list customer names) are sent, so anyone who can open the
+page can redirect them: keep the page behind Cloudflare Access or an SSH tunnel.

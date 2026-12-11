@@ -289,6 +289,49 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
   .entry .wide{grid-column:auto}
   .dropdown-menu{left:auto;right:-60px}
 }
+.bell>summary{position:relative;padding:8px 10px}
+.bell>summary::after{display:none}
+.bell-badge{position:absolute;top:2px;right:0;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#d64545;color:#fff;font-size:.7rem;font-weight:700;line-height:18px;text-align:center}
+.bell-badge[hidden]{display:none}
+.alert-menu{left:auto;right:0;width:min(380px,calc(100vw - 24px));max-height:min(70vh,520px);overflow:auto;padding:0;display:block}
+.alert-head{display:flex;align-items:baseline;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff}
+.alert-head small{color:var(--muted)}
+.alert-head .linkish{margin-left:auto;background:none;border:0;color:var(--teal-dark);font:inherit;font-size:.85rem;cursor:pointer;padding:0;min-height:0}
+.alert-list{padding:6px}
+.dropdown-menu a.alert-item{display:flex;gap:10px;align-items:flex-start;padding:10px;font-weight:400}
+.alert-dot{flex:none;width:10px;height:10px;border-radius:50%;margin-top:6px;background:#2e9e6b}
+.alert-item.warn .alert-dot{background:#e0a020}
+.alert-item.bad .alert-dot{background:#d64545}
+.alert-body{display:grid;gap:2px;min-width:0}
+.alert-body b{font-weight:600}
+.alert-body small{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.alert-item:not(.unread){opacity:.72}
+.alert-item.unread .alert-body b::after{content:"ใหม่";margin-left:6px;padding:1px 6px;border-radius:6px;background:#fdecea;color:#9b2c24;font-size:.7rem;font-weight:700}
+.alert-empty{padding:14px;color:var(--muted);margin:0}
+.alert-toast{position:fixed;right:18px;bottom:18px;z-index:80;display:flex;align-items:center;gap:12px;max-width:min(460px,calc(100vw - 24px));padding:12px 14px;border-radius:var(--r-lg);background:#fff;border:1px solid #f1c3bd;border-left:5px solid #d64545;box-shadow:0 14px 40px rgba(23,40,58,.2)}
+.alert-toast[hidden]{display:none}
+.alert-toast div{display:grid;gap:2px;min-width:0}
+.alert-toast small{color:var(--muted);font-size:.82rem;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.toast-x{background:none;border:0;font-size:1.4rem;line-height:1;color:var(--muted);cursor:pointer;padding:2px 4px;min-height:0}
+@media print{.bell,.alert-toast{display:none!important}}
+@media (max-width:560px){.navbar .btn{padding:6px 10px}.bell>summary{padding:8px 6px}.alert-menu{position:fixed;top:64px;left:12px;right:12px;width:auto}.alert-toast{left:12px;right:12px;bottom:12px;max-width:none}}
+@media (max-width:430px){.logo b{display:none}.dropdown>summary{padding:8px 8px}}
+.settings fieldset{grid-column:1/-1;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px 16px;margin:0;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end}
+.settings legend{font-weight:700;padding:0 6px;max-width:100%;white-space:normal}
+.settings legend small{color:var(--muted);font-weight:400}
+.settings .times{display:grid;grid-template-columns:repeat(4,minmax(110px,160px));gap:10px}
+.settings .radio{display:flex;align-items:center;gap:8px;font-weight:500;min-height:36px;min-width:0}
+.settings .actions{flex-wrap:wrap}
+.settings .radio input{width:18px;height:18px;min-height:0;accent-color:var(--teal);margin:0}
+.settings fieldset>label.wide{flex:1 1 420px}
+.settings .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:100%}
+.settings .grid3 .wide{grid-column:span 3}
+.settings-status{display:flex;flex-wrap:wrap;gap:8px 22px;margin:0 0 14px;color:var(--muted);font-size:.92rem}
+.settings-status b{color:var(--ink)}
+.settings-msg{margin:0 0 14px;padding:10px 14px;border-radius:var(--r-md);font-weight:600}
+.settings-msg.ok{background:#e6f5ee;color:#16603f}
+.settings-msg.bad{background:#fdecea;color:#9b2c24}
+@media (max-width:900px){.settings fieldset{padding:10px 12px 14px}.settings fieldset>label.wide{flex:1 1 100%;min-width:0}.settings .actions .btn{flex:1 1 220px}.settings .times{grid-template-columns:repeat(2,minmax(0,1fr))}.settings .grid3{grid-template-columns:1fr}.settings .grid3 .wide{grid-column:auto}}
 .print-head{display:none}
 .print-parts{border:0;margin:0;padding:18px 22px 6px;display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}
 .check{display:flex;gap:10px;align-items:center;font-weight:500;cursor:pointer;min-height:32px}

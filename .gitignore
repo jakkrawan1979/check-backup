@@ -10,3 +10,4 @@ __pycache__/
 # keys for the automatic check (only on the VM)
 *.env
 auto_check.json
+.auto-check-state.json
