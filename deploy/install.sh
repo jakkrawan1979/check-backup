@@ -12,6 +12,8 @@
 #      (jobs.sqlite3 and history/ are never touched).
 #   5. Restarts the service and checks /health and the dashboard.
 #   6. If anything after step 4 fails, puts the previous files back and restarts again.
+#   7. Runs deploy/setup-auto-check.sh: asks for the AWS S3 and IDrive e2 bucket, Access Key and Token
+#      (Enter keeps current values) and installs the daily check timer.
 #
 # Settings (environment variables)
 #   APP_DIR     folder the app runs from    (default: $HOME/cloud-check, else /home/deploy/cloud-check)
@@ -20,6 +22,7 @@
 #   PORT        port the app listens on     (default: 9187)
 #   SOURCE_DIR  install from this local folder instead of downloading from GitHub
 #   NO_RESTART  set to 1 to only copy files (no restart / health check)
+#   SKIP_AUTO_CHECK  set to 1 to skip the automatic-check setup (AWS / IDrive e2 keys) at the end
 set -euo pipefail
 
 if [ -z "${APP_DIR:-}" ]; then
@@ -153,8 +156,15 @@ for f in "${FILES[@]}"; do install -m 0644 "${OWN[@]}" "$SRC/$f" "$APP_DIR/$f"; 
 rm -rf "$APP_DIR/__pycache__"
 install -m 0644 "${OWN[@]}" "$SRC/cloud-check-web.service" "$APP_DIR/cloud-check-web.service.example"
 
+auto_check_setup() {
+  [ "${SKIP_AUTO_CHECK:-0}" = 1 ] && return 0
+  say "Automatic check setup (AWS S3 / IDrive e2)"
+  APP_DIR="$APP_DIR" BRANCH="$BRANCH" bash "$SRC/deploy/setup-auto-check.sh" \
+    || echo "WARNING: automatic-check setup did not finish; run deploy/setup-auto-check.sh again later"
+}
+
 if [ "$MODE" = none ]; then
-  say "Files installed (NO_RESTART=1, service not restarted)"; exit 0
+  say "Files installed (NO_RESTART=1, service not restarted)"; auto_check_setup; exit 0
 fi
 
 say "Restarting $SERVICE"
@@ -174,6 +184,7 @@ PY
 for i in $(seq 1 15); do
   if check 2>/dev/null; then
     say "Done. New version is running on 127.0.0.1:$PORT (backup: $BACKUP)"
+    auto_check_setup
     exit 0
   fi
   sleep 1

@@ -64,19 +64,36 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
   `{"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::BUCKET"}`.
 - **IDrive e2**: an access key limited to the Cloud-Backup bucket with read-only permission; the endpoint is shown
   next to the bucket's region in the e2 console (e.g. `https://xxxx.idrivee2-NN.com`).
-- Keys live only on the VM in `auto-check.env` (mode 600). Never put them in `auto_check.json`, the repository or chat.
+- Keys (Access Key ID, Secret Access Key, optional Token) live only on the VM in `auto-check.env` (mode 600).
+  Never put them in `auto_check.json`, the repository or chat.
 
-### Set up on the VM
-After `install.sh` (which now also installs `cloud_auto_check.py`):
+### Set up on the VM (keys are entered during installation)
+`install.sh` now ends by running `deploy/setup-auto-check.sh`, which asks, for **AWS S3** and then **IDrive e2**:
+bucket (and region / e2 endpoint), **Access Key ID**, **Secret Access Key** and an optional **Token**
+(session token for temporary credentials; press Enter if you have none). Secrets are typed hidden and saved only to
+`auto-check.env` (mode 600); bucket names etc. go to `auto_check.json`. Pressing Enter keeps the current value and
+`-` clears it, so running it again only changes what you type. It then installs a systemd user timer (daily
+06:15 Asia/Bangkok, catches up after downtime) and does a dry run.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/install.sh -o install.sh
+bash install.sh
+```
+
+To change keys later without reinstalling:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/setup-auto-check.sh -o setup-auto-check.sh
 bash setup-auto-check.sh
 ```
 
-It creates `auto_check.json` (edit bucket names, region, IDrive e2 endpoint) and `auto-check.env` (fill in keys),
-installs a systemd user timer that runs daily at 06:15 Asia/Bangkok (catches up after downtime), and does a dry run
-once keys are present. Run it again after editing; it never overwrites your config or keys. Manual commands:
+Non-interactive: export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `IDRIVE_E2_ACCESS_KEY_ID`,
+`IDRIVE_E2_SECRET_ACCESS_KEY`, `IDRIVE_E2_SESSION_TOKEN` and run with `ASK=0` (`SKIP_AUTO_CHECK=1` skips this step
+in `install.sh`). A session token is temporary (hours): when it expires the daily check shows "ข้อมูลไม่ครบ" with
+`InvalidToken`/`ExpiredToken` until a new one is entered, so prefer long-lived read-only keys for the daily timer.
+A service whose bucket is still the `CHANGE-ME` placeholder is skipped.
+
+Manual commands:
 
 ```bash
 cd /home/deploy/cloud-check && set -a && . ./auto-check.env && set +a

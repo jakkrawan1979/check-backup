@@ -43,6 +43,7 @@ OBJECTS['T-MANY/part-9999'] = (10, NOW - timedelta(hours=2))
 class FakeS3(BaseHTTPRequestHandler):
     bucket = 'cust-bucket'
     requests = []
+    required_token = None
 
     def log_message(self, *args):
         pass
@@ -51,8 +52,11 @@ class FakeS3(BaseHTTPRequestHandler):
         parts = urllib.parse.urlsplit(self.path)
         url = f'http://{self.headers["Host"]}{self.path}'
         expected = cac.sign('GET', url, 'us-east-1', KEY, SECRET,
-                            datetime.strptime(self.headers['x-amz-date'], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc))
+                            datetime.strptime(self.headers['x-amz-date'], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc),
+                            session_token=self.headers.get('x-amz-security-token'))
         FakeS3.requests.append(self.path)
+        if FakeS3.required_token and self.headers.get('x-amz-security-token') != FakeS3.required_token:
+            return self.reply(403, '<Error><Code>InvalidToken</Code></Error>')
         if self.headers.get('Authorization') != expected['Authorization']:
             return self.reply(403, '<Error><Code>SignatureDoesNotMatch</Code></Error>')
         if parts.path != f'/{self.bucket}':
@@ -166,6 +170,27 @@ class AutoCheckTest(unittest.TestCase):
         self.assertIn('SignatureDoesNotMatch', doc['error'])
         with closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM job_entries WHERE source='auto'").fetchone()[0], 0)
+
+    def test_session_token_is_sent_and_signed(self):
+        FakeS3.required_token = 'SESSION/TOKEN+abc='
+        try:
+            self.config['targets']['cloud-backup']['session_token_env'] = 'E2_TOKEN'
+            _, out = self.run_check(environ=dict(self.env, E2_TOKEN='SESSION/TOKEN+abc='), dry_run=True)
+            self.assertIn('cloud-backup: 3/6 ผ่าน', out)
+            _, out = self.run_check(environ=dict(self.env, E2_TOKEN='expired'), dry_run=True)
+            self.assertIn('InvalidToken', out)
+        finally:
+            FakeS3.required_token = None
+
+    def test_unconfigured_target_is_skipped(self):
+        path = self.dir / 'c.json'
+        placeholder = dict(self.config['targets']['cloud-backup'], bucket='CHANGE-ME-x')
+        path.write_text(json.dumps({'targets': {'cloud-backup': self.config['targets']['cloud-backup'],
+                                                'cloud-server': placeholder}}))
+        self.assertEqual(list(cac.load_config(path)['targets']), ['cloud-backup'])
+        path.write_text(json.dumps({'targets': {'cloud-server': placeholder}}))
+        with self.assertRaises(SystemExit):
+            cac.load_config(path)
 
     def test_missing_keys_reported(self):
         code, out = self.run_check(environ={})

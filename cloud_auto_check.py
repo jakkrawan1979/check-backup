@@ -14,7 +14,8 @@ Usage:
     python3 cloud_auto_check.py --config auto_check.json jobs.sqlite3 [--dry-run] [--service cloud-server]
 
 Configuration (JSON, no secrets) names, per service, the endpoint, region, bucket, prefix template and
-the *names* of the environment variables that hold the access keys. Keys are read from the environment
+the *names* of the environment variables that hold the access key, secret key and the optional
+session token (temporary credentials). Keys are read from the environment
 only (e.g. a systemd EnvironmentFile with mode 600), never from the config file.
 """
 import argparse
@@ -59,13 +60,18 @@ def _hmac(key, text):
 
 
 def sign(method, url, region, access_key, secret_key, now, service='s3', headers=None,
-         payload_hash=EMPTY_SHA256):
-    """Return the headers (incl. Authorization) for a SigV4-signed request."""
+         payload_hash=EMPTY_SHA256, session_token=None):
+    """Return the headers (incl. Authorization) for a SigV4-signed request.
+
+    ``session_token`` (temporary credentials) is sent and signed as ``x-amz-security-token``.
+    """
     parts = urllib.parse.urlsplit(url)
     amz_date = now.strftime('%Y%m%dT%H%M%SZ')
     scope_date = now.strftime('%Y%m%d')
     host = parts.netloc
     all_headers = {'host': host, 'x-amz-content-sha256': payload_hash, 'x-amz-date': amz_date}
+    if session_token:
+        all_headers['x-amz-security-token'] = session_token
     for k, v in (headers or {}).items():
         all_headers[k.lower()] = str(v).strip()
     names = sorted(all_headers)
@@ -90,7 +96,8 @@ def sign(method, url, region, access_key, secret_key, now, service='s3', headers
 class Bucket:
     """Minimal ListObjectsV2 client for one bucket on an S3-compatible endpoint."""
 
-    def __init__(self, endpoint, region, bucket, access_key, secret_key, url_style='virtual', opener=None):
+    def __init__(self, endpoint, region, bucket, access_key, secret_key, url_style='virtual', opener=None,
+                 session_token=None):
         endpoint = endpoint.rstrip('/')
         if not endpoint.startswith(('https://', 'http://')):
             endpoint = 'https://' + endpoint
@@ -100,11 +107,13 @@ class Bucket:
         else:
             self.base = f'{parts.scheme}://{parts.netloc}/{_quote(bucket)}'
         self.region, self.access_key, self.secret_key = region, access_key, secret_key
+        self.session_token = session_token or None
         self.open = opener or urllib.request.urlopen
 
     def _get(self, params):
         url = self.base + '?' + urllib.parse.urlencode(sorted(params.items()), quote_via=urllib.parse.quote)
-        headers = sign('GET', url, self.region, self.access_key, self.secret_key, datetime.now(timezone.utc))
+        headers = sign('GET', url, self.region, self.access_key, self.secret_key, datetime.now(timezone.utc),
+                       session_token=self.session_token)
         try:
             with self.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
                 return response.read()
@@ -196,10 +205,17 @@ def load_config(path):
             raise SystemExit(f'config: targets.{service}.prefix must contain {{serial}}')
         if t.get('url_style', 'virtual') not in ('virtual', 'path'):
             raise SystemExit(f'config: targets.{service}.url_style must be "virtual" or "path"')
+    for service in [s for s, t in targets.items() if 'CHANGE-ME' in t['endpoint'] + t['bucket']]:
+        print(f'{service}: ยังไม่ได้ตั้งค่า bucket/endpoint — ข้าม (run setup-auto-check.sh)', file=sys.stderr)
+        del targets[service]
+    if not targets:
+        raise SystemExit('config: no service is configured yet (run setup-auto-check.sh)')
     return config
 
 
 def master_list(db_path, service):
+    if not Path(db_path).is_file():
+        raise CheckError(f'ไม่พบฐานข้อมูล {db_path}')
     with closing(sqlite3.connect(f'file:{Path(db_path).resolve()}?mode=ro', uri=True)) as db:
         has = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customers'").fetchone()
         if not has:
@@ -219,8 +235,9 @@ def check_service(service, target, db_path, now, environ=os.environ, opener=None
         return [], {}, str(exc)
     if not customers:
         return [], {}, 'ไม่มีลูกค้าในแฟ้มหลัก'
+    token = environ.get(target['session_token_env']) if target.get('session_token_env') else None
     bucket = Bucket(target['endpoint'], target['region'], target['bucket'], access, secret,
-                    target.get('url_style', 'virtual'), opener)
+                    target.get('url_style', 'virtual'), opener, token)
     template, overrides = target.get('prefix', '{serial}/'), target.get('prefixes') or {}
     rows, details, errors = [], {}, 0
     for serial, company in customers:
