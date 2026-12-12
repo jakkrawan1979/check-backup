@@ -74,7 +74,7 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
 - **Files backed up each day (ไฟล์เข้า)**: the automatic check lists every object modified in the 24 hours before the
   check (`ARRIVAL_WINDOW`) for each customer: name, bucket, size and time; 0-byte files are flagged. Stored per day in
   the history JSON (up to 100 names per customer; counts and sizes cover every file) and written to the ledger:
-  file names with sizes in **ชื่อฐาน**, the day's total in **Size** (Cloud-Server) or "N ไฟล์ · size" in
+  file names with sizes in **ชื่อฐาน** (numbered "1. … 2. …" for IDrive e2 / Cloud-Backup), the day's total in **Size** (Cloud-Server) or "N ไฟล์ · size" in
   **Size / ฐาน** (Cloud-Backup). The customer page shows the list per day (click the count in ประวัติ 30 วัน).
 - **Report: files per bucket (ไฟล์ที่สำรองเข้าต่อ bucket)**, section `#files` on the dashboard and in the print
   dialog: per service, each bucket with its customers, files that came in, total size, 0-byte files, and the

@@ -264,11 +264,12 @@ ARRIVAL_WINDOW = timedelta(hours=24)       # "files backed up that day" = modifi
 NAMES_IN_LEDGER = 480                       # characters of file names kept in the ledger's name column
 
 
-def file_names(arrivals, limit=NAMES_IN_LEDGER):
-    """'a.bak (1.2 GB), b.bak (0 B)…' for the ledger, newest first, cut to `limit` characters."""
+def file_names(arrivals, limit=NAMES_IN_LEDGER, numbered=False):
+    """'a.bak (1.2 GB), b.bak (0 B)…' (or '1. a.bak (1.2 GB), 2. b.bak …' when numbered) for the ledger,
+    newest first, cut to `limit` characters."""
     parts, used = [], 0
     for i, (_bucket, key, size, _moment) in enumerate(arrivals):
-        part = f'{key.rsplit("/", 1)[-1] or key} ({human_size(size)})'
+        part = f'{f"{i + 1}. " if numbered else ""}{key.rsplit("/", 1)[-1] or key} ({human_size(size)})'
         rest = len(arrivals) - i
         if used + len(part) + 2 > limit - (12 if rest > 1 else 0):
             parts.append(f'… อีก {rest} ไฟล์')
@@ -438,7 +439,7 @@ def write_ledger(db_path, service, day, rows, details, storage):
                 if arrivals:
                     size = human_size(sum(a[2] for a in arrivals))
                     count = f'{len(arrivals)} ไฟล์'
-                    names = file_names(arrivals)
+                    names = file_names(arrivals, numbered=backup)      # IDrive e2 (Cloud-Backup): 1. … 2. …
             else:
                 bdate, btime, size, where = '', '', '', storage
             # Cloud-Server: size column = size of the day's files; Cloud-Backup: "Size / ฐาน" = number of files

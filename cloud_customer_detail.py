@@ -89,14 +89,15 @@ def _when(iso, thai_date):
 def files_table(new, thai_date, brief=False):
     """The files that came in on one day: name, bucket, size (0 B in red), time."""
     rows = []
-    for f in new.get('list') or []:
+    for i, f in enumerate(new.get('list') or [], 1):
         empty = int(f.get('size') or 0) <= 0
-        rows.append(f'<tr{" class=empty-file" if empty else ""}><td class="wrap-any"><code>{_h(f.get("key"))}</code></td>'
+        rows.append(f'<tr{" class=empty-file" if empty else ""}><td class="num">{i}.</td>'
+                    f'<td class="wrap-any"><code>{_h(f.get("key"))}</code></td>'
                     + ('' if brief else f'<td><code>{_h(f.get("bucket"))}</code></td>')
                     + f'<td class="num">{human_size(f.get("size"))}</td><td>{_when(f.get("modified"), thai_date)}</td></tr>')
     more = int(new.get('files') or 0) - len(new.get('list') or [])
     extra = f'<p class="count">แสดง {len(rows)} ไฟล์ล่าสุด จากทั้งหมด {int(new.get("files") or 0):,} ไฟล์</p>' if more > 0 else ''
-    head = '<th>ชื่อไฟล์</th>' + ('' if brief else '<th>Bucket</th>') + '<th class="num">ขนาด</th><th>เวลา</th>'
+    head = '<th class="num">#</th><th>ชื่อไฟล์</th>' + ('' if brief else '<th>Bucket</th>') + '<th class="num">ขนาด</th><th>เวลา</th>'
     return (f'<div class="tablewrap files-list"><table><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>{extra}')
 

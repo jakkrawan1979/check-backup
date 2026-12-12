@@ -243,7 +243,7 @@ class AutoCheckTest(unittest.TestCase):
         ok = [r for r in auto if r[0] == '12-3456'][0]
         # only the file modified in the 24 h before the check counts as that day's backup (db-old.bak is 3 days old)
         self.assertEqual(ok[1:], ('ผ่าน', 'ระบบอัตโนมัติ', 'IDrive e2: bk-12-3456-daily', '2026-12-11',
-                                  '1 ไฟล์ · 5.0 MB', 'db-new.bak (5.0 MB)'))
+                                  '1 ไฟล์ · 5.0 MB', '1. db-new.bak (5.0 MB)'))
         missing = [r for r in auto if r[0] == '12-3462'][0]
         self.assertEqual(missing[1], 'ไม่ผ่าน')
         self.assertEqual(missing[3], 'IDrive e2')
@@ -266,6 +266,9 @@ class AutoCheckTest(unittest.TestCase):
         self.assertTrue(text.startswith('file-000.bak (0 B), file-001.bak (1.0 KB)'))
         self.assertRegex(text, r'… อีก \d+ ไฟล์$')
         self.assertEqual(cac.file_names(many[:2]), 'file-000.bak (0 B), file-001.bak (1.0 KB)')
+        self.assertEqual(cac.file_names(many[:3], numbered=True),
+                         '1. file-000.bak (0 B), 2. file-001.bak (1.0 KB), 3. file-002.bak (2.0 KB)')
+        self.assertLessEqual(len(cac.file_names(many, numbered=True)), cac.NAMES_IN_LEDGER)
 
     def test_dry_run_writes_nothing(self):
         self.run_check(dry_run=True)
