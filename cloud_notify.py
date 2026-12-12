@@ -143,6 +143,12 @@ def notify(config, day, results, environ, force=False, opener=None, smtp_factory
     subject, text, problem = summarize(day, results)
     if not force and settings.get('when', 'problems') != 'always' and not problem:
         return []
+    return announce(config, subject, text, environ, opener, smtp_factory, err)
+
+
+def announce(config, subject, text, environ, opener=None, smtp_factory=None, err=sys.stderr):
+    """Send one free-text message (e.g. a deploy notice) to every configured channel."""
+    settings = config.get('notify') or {}
     sent = []
     for channel in channels(settings, environ):
         try:
@@ -155,3 +161,27 @@ def notify(config, day, results, environ, force=False, opener=None, smtp_factory
         except Exception as exc:              # noqa: BLE001 - never let a notification break the check
             print(f'แจ้งเตือนทาง {channel} ไม่สำเร็จ: {exc}', file=err)
     return sent
+
+
+def main(argv=None):
+    """python3 cloud_notify.py --config auto_check.json --subject "..." < message.txt"""
+    import argparse
+    import os
+    parser = argparse.ArgumentParser(description='send a message to the configured Discord / e-mail channels')
+    parser.add_argument('--config', default='auto_check.json')
+    parser.add_argument('--subject', default='Cloud Check')
+    args = parser.parse_args(argv)
+    try:
+        with open(args.config, encoding='utf-8') as f:
+            config = json.load(f)
+    except (OSError, ValueError) as exc:
+        print(f'อ่าน {args.config} ไม่ได้: {exc}', file=sys.stderr)
+        return 2
+    text = sys.stdin.read().strip() or args.subject
+    sent = announce(config, args.subject, text, os.environ)
+    print('ส่งแล้ว: ' + (', '.join(sent) if sent else 'ไม่มีช่องทางที่ตั้งค่าไว้'))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -11,3 +11,8 @@ __pycache__/
 *.env
 auto_check.json
 .auto-check-state.json
+# automatic deploy state (only on the VM)
+.deployed-commit
+.deploy-failed-commit
+.deploy-last-error
+.deploy.lock

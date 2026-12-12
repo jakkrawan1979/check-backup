@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Automatic deploy**: push to GitHub and the VM installs the new version by itself within 5 minutes,
+  with tests, backup, rollback and a Discord / e-mail notice (`deploy/auto-deploy.sh`, see Install below).
 - **Component-sheet look**: navbar with logo, dropdown and outline button; deep-teal hero with orange CTA and a
   date-picker card; icon cards with status badges; pill tabs; navy tooltips; teal-header confirm modal;
   white pill toast; navy footer. Long tables scroll inside their frame with a sticky header.
@@ -231,6 +233,28 @@ unset GITHUB_TOKEN
 ```
 The token is read without echo, passed to curl on stdin (not visible in `ps` or shell history) and never stored.
 
+### Automatic deploy (เขียนบน GitHub แล้ว deploy ลง server อัตโนมัติ)
+`deploy/auto-deploy.sh` makes the VM install every new commit of the branch by itself, so the only step is
+pushing to GitHub. Every 5 minutes a systemd user timer of the app owner asks GitHub for the newest commit;
+if it is new it downloads exactly that commit and runs its `install.sh` (tests, backup, install, restart,
+health check, automatic rollback). The result is sent to the Discord / e-mail channels of the settings page.
+A commit that failed is not retried (the next one is), nothing runs during the backup check, and only the 15
+newest backups are kept. The VM pulls from GitHub: no SSH key or inbound access is given to GitHub.
+
+Set up once, as root (same read-only token as above; it is stored in `~deploy/.config/cloud-check/github-token`,
+mode 600):
+```bash
+read -rs GITHUB_TOKEN && export GITHUB_TOKEN
+printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL -K - -H 'Accept: application/vnd.github.raw' "https://api.github.com/repos/jakkrawan1979/check-backup/contents/deploy/auto-deploy.sh?ref=claude/sweet-maxwell-ut8jh4" -o auto-deploy.sh
+APP_DIR=/home/deploy/cloud-check bash auto-deploy.sh setup
+unset GITHUB_TOKEN
+```
+Then `bash /home/deploy/cloud-check/auto-deploy.sh status | now | pause | resume | remove`.
+Anyone who can push to the branch changes what runs on the VM: protect it on GitHub (ruleset: block force
+pushes and deletions). When the token expires a notice is sent once; run `setup` again with a new token.
+Changes to the automatic-check timer (`setup-auto-check.sh`) are not applied by automatic deploy; run that
+script by hand when the release notes say so.
+
 Override with `APP_DIR=... SERVICE=... PORT=... bash install.sh`. If the VM has no internet, copy the repo
 folder over with `scp` and run `SOURCE_DIR=/path/to/check-backup bash install.sh`.
 
@@ -242,7 +266,7 @@ python3 -m unittest discover -s tests -v
 ## Security
 The app has **no user login**; the form token and confirm dialog are not authentication. It binds to localhost by default.
 Protect any public hostname with Cloudflare Access (or equivalent), or use an SSH tunnel only.
-This repository is public: never commit `jobs.sqlite3`, the original SQL dumps, history JSON or any customer data
+Even with this repository private, never commit `jobs.sqlite3`, the original SQL dumps, history JSON or any customer data
 (`.gitignore` blocks the usual file names).
 The settings form can change where notifications (which list customer names) are sent, so anyone who can open the
 page can redirect them: keep the page behind Cloudflare Access or an SSH tunnel.

@@ -129,6 +129,15 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(sent, [])
         self.assertIn('ติดต่อ Discord ไม่ได้', err.getvalue())
 
+    def test_announce_sends_free_text_whatever_when_says(self):
+        opener = Opener()
+        sent = cn.announce(self.config, 'Cloud Check: อัปเดตแล้ว', 'เวอร์ชัน abc1234', self.env,
+                           opener=opener, smtp_factory=FakeSMTP)
+        self.assertEqual(sent, ['discord', 'email'])
+        self.assertIn('abc1234', json.loads(opener.requests[0].data)['content'])
+        self.assertEqual(FakeSMTP.instances[0].messages[0]['Subject'], 'Cloud Check: อัปเดตแล้ว')
+        self.assertEqual(cn.announce({}, 's', 't', {}), [])
+
     def test_rejects_non_discord_webhook(self):
         err = io.StringIO()
         sent = cn.notify({'notify': {'discord': {'webhook_env': 'HOOK'}}}, DAY, results(1),
