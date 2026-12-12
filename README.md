@@ -220,6 +220,17 @@ current `.py` files and `jobs.sqlite3` to `~/cloud-check/backups/<time>/`, insta
 curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/install.sh -o install.sh
 bash install.sh
 ```
+**Private repository**: raw.githubusercontent.com and codeload answer 404 without a key. Create a fine-grained token
+(GitHub → Settings → Developer settings → Fine-grained tokens: only this repository, *Contents: Read-only*, short
+expiry), then on the VM:
+```bash
+read -rs GITHUB_TOKEN && export GITHUB_TOKEN
+printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL -K - -H 'Accept: application/vnd.github.raw' "https://api.github.com/repos/jakkrawan1979/check-backup/contents/deploy/install.sh?ref=<commit>" -o install.sh
+REF=<commit> bash install.sh
+unset GITHUB_TOKEN
+```
+The token is read without echo, passed to curl on stdin (not visible in `ps` or shell history) and never stored.
+
 Override with `APP_DIR=... SERVICE=... PORT=... bash install.sh`. If the VM has no internet, copy the repo
 folder over with `scp` and run `SOURCE_DIR=/path/to/check-backup bash install.sh`.
 

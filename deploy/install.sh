@@ -24,6 +24,8 @@
 #   SOURCE_DIR  install from this local folder instead of downloading from GitHub
 #   NO_RESTART  set to 1 to only copy files (no restart / health check)
 #   SKIP_AUTO_CHECK  set to 1 to skip the automatic-check setup (AWS / IDrive e2 keys) at the end
+#   GITHUB_TOKEN  read-only token for a private repository (fine-grained, this repo only, Contents: Read-only).
+#               Enter it with:  read -rs GITHUB_TOKEN && export GITHUB_TOKEN   (not echoed, not in history)
 set -euo pipefail
 
 if [ -z "${APP_DIR:-}" ]; then
@@ -115,9 +117,19 @@ if [ -n "${SOURCE_DIR:-}" ]; then
   SRC=$SOURCE_DIR
 else
   say "Downloading $REPO (${REF:-$BRANCH})"
-  url="https://codeload.github.com/$REPO/tar.gz/${REF:-refs/heads/$BRANCH}"
-  if command -v curl >/dev/null; then curl -fsSL "$url" -o "$WORK/src.tgz"
-  else wget -qO "$WORK/src.tgz" "$url"; fi
+  if [ -n "${GITHUB_TOKEN:-}" ]; then
+    # private repository: GitHub API tarball; the token goes to curl on stdin, never on the command line
+    command -v curl >/dev/null || die "curl is required with GITHUB_TOKEN"
+    printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" |
+      curl -fsSL -K - -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/$REPO/tarball/${REF:-$BRANCH}" -o "$WORK/src.tgz" ||
+      die "download failed: check that GITHUB_TOKEN can read $REPO (Contents: Read-only) and has not expired"
+  else
+    url="https://codeload.github.com/$REPO/tar.gz/${REF:-refs/heads/$BRANCH}"
+    if command -v curl >/dev/null; then curl -fsSL "$url" -o "$WORK/src.tgz" ||
+      die "download failed (a private repository needs GITHUB_TOKEN, see the top of this file)"
+    else wget -qO "$WORK/src.tgz" "$url"; fi
+  fi
   mkdir "$WORK/src" && tar -xzf "$WORK/src.tgz" -C "$WORK/src" --strip-components=1
   SRC=$WORK/src
 fi
