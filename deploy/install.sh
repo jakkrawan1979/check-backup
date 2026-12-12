@@ -34,7 +34,7 @@ SERVICE=${SERVICE:-cloud-check-web}
 BRANCH=${BRANCH:-claude/sweet-maxwell-ut8jh4}
 PORT=${PORT:-9187}
 REPO=jakkrawan1979/check-backup
-FILES=(cloud_check_web.py cloud_check_style.py cloud_check_ui.py cloud_job_web.py cloud_job_import.py cloud_customer_import.py cloud_stats.py cloud_check_history.py cloud_auto_check.py cloud_notify.py cloud_settings.py cloud_settings_web.py cloud_alerts.py cloud_customer_web.py cloud_customer_detail.py cloud_file_report.py cloud_export.py)
+FILES=(cloud_check_web.py cloud_check_style.py cloud_check_ui.py cloud_job_web.py cloud_job_import.py cloud_customer_import.py cloud_stats.py cloud_check_history.py cloud_auto_check.py cloud_notify.py cloud_settings.py cloud_settings_web.py cloud_alerts.py cloud_customer_web.py cloud_customer_detail.py cloud_file_report.py cloud_export.py cloud_followup.py)
 
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }

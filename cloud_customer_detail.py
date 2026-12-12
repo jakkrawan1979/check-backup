@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 import cloud_check_history
 import cloud_customer_web
+import cloud_followup
 import cloud_job_web
 
 DAYS = 30
@@ -168,6 +169,7 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
 
     # 30-day history
     trs = []
+    fnotes = cloud_followup.notes(service=service, serial=serial)
     peak = max([int((r or {}).get('backup', {}).get('total') or (r or {}).get('backup', {}).get('size') or 0)
                 for _, r, _ in hist] + [1])
     last = max((i for i, (_, r, _) in enumerate(hist) if r), default=-1)
@@ -197,7 +199,8 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
                    f'<td>{human_size(b.get("size")) if b else "-"}</td>'
                    f'<td>{files}</td><td>{arrived}</td>'
                    f'<td>{(human_size(b.get("total")) + bar) if b.get("total") is not None else "-"}</td>'
-                   f'<td class="wrap-any">{_h(r.get("reason") or r.get("detail") or "")}</td></tr>')
+                   f'<td class="wrap-any">{_h(r.get("reason") or r.get("detail") or "")}'
+                   f'{cloud_followup.badge(fnotes.get((service, serial, d.isoformat())), service, serial, d)}</td></tr>')
     hist_html = (f'<p class="count">ไม่มีผลตรวจอัตโนมัติใน {DAYS} วันล่าสุด</p>' if last < 0 else
                  '<div class="tablewrap"><table><thead><tr><th>ข้อมูลวันที่</th><th>ผล</th><th>ไฟล์ล่าสุดเมื่อ</th>'
                  '<th>ขนาดไฟล์ล่าสุด</th><th>จำนวนไฟล์</th><th>ไฟล์เข้า (กดดูชื่อ)</th><th>ขนาดรวม</th><th>รายละเอียด</th></tr></thead>'

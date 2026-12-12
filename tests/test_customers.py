@@ -179,6 +179,40 @@ class CustomerWebTest(unittest.TestCase):
             with self.assertRaises(ce.ExportError):
                 ce.build(bad.pop('report'), day, read=read, **bad)
 
+    def test_followup_notes(self):
+        import cloud_followup as cf
+        docs = {('cloud-server', '2026-12-10'): {'rows': [{'serial': 'A-1', 'status': 'fail', 'reason': 'old file'},
+                                                          {'serial': 'B-1', 'status': 'fail'},
+                                                          {'serial': 'C-1', 'status': 'pass'}]},
+                ('cloud-server', '2026-12-11'): {'rows': [{'serial': 'A-1', 'status': 'pass'},
+                                                          {'serial': 'B-1', 'status': 'fail', 'reason': 'still'}]}}
+        read = lambda s, d: docs.get((s, d))   # noqa: E731
+        with mock.patch.object(cf.cloud_check_history, 'read', read):
+            self.assertEqual(cf.apply(form(action='save', service='cloud-server', serial='A-1', date='2026-12-10',
+                                           status='fixed', note='restarted  job', by='Ops')),
+                             'บันทึกหมายเหตุของ A-1: แก้ไขแล้ว รอตรวจสอบวันถัดไป')
+            self.assertEqual(cf.apply(form(action='bulk', date='2026-12-10', by='Ops')),
+                             'ลง “แก้ไขแล้ว รอตรวจสอบวันถัดไป” แล้ว 1 รายการ')      # only B-1 was left
+            notes = cf.notes('2026-12-10')
+            self.assertEqual(notes[('cloud-server', 'A-1', '2026-12-10')]['note'], 'restarted job')
+            self.assertIn(('cloud-server', 'B-1', '2026-12-10'), notes)
+            self.assertNotIn(('cloud-server', 'C-1', '2026-12-10'), notes)
+            day = date(2026, 12, 10)
+            self.assertEqual(cf.outcome('cloud-server', 'A-1', day, read)[0], 'pass')
+            self.assertEqual(cf.outcome('cloud-server', 'B-1', day, read)[0], 'fail')
+            self.assertEqual(cf.outcome('cloud-server', 'A-1', date(2026, 12, 11), read)[0], 'wait')
+            html = cf.badge(notes[('cloud-server', 'A-1', '2026-12-10')], 'cloud-server', 'A-1', day, read)
+            self.assertIn('ผ่านแล้ว', html)
+            self.assertEqual(cf.previous('cloud-server', 'B-1', date(2026, 12, 11))['status'], 'fixed')
+            cf.apply(form(action='clear', service='cloud-server', serial='A-1', date='2026-12-10'))
+            self.assertNotIn(('cloud-server', 'A-1', '2026-12-10'), cf.notes('2026-12-10'))
+            for bad in (dict(action='save', service='x', serial='A-1', date='2026-12-10'),
+                        dict(action='save', service='cloud-server', serial='A-1', date='2026-13-40'),
+                        dict(action='save', service='cloud-server', serial='A-1', date='2026-12-10', status='nope'),
+                        dict(action='save', service='cloud-server', serial='A-1', date='2026-12-10', note='x' * 501)):
+                with self.assertRaises(cloud_settings.SettingsError):
+                    cf.apply(form(**bad))
+
     def test_validation(self):
         for fields, words in [(dict(serial='bad serial!', company='x'), 'Serial'),
                               (dict(serial='OK-1', company=''), 'ชื่อลูกค้า'),

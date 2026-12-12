@@ -63,6 +63,24 @@ _JS = r'''
 
   $$('[data-print-now]').forEach(b => b.addEventListener('click', () => window.print()));
 
+  /* Follow-up note on a failed result */
+  (() => {
+    const dlg = $('#fu-dlg');
+    if (!dlg) return;
+    const f = $('form', dlg);
+    $$('[data-followup]').forEach(b => b.addEventListener('click', () => {
+      let c;
+      try { c = JSON.parse(b.dataset.followup); } catch (e) { return; }
+      f.reset();
+      ['service', 'serial', 'date', 'status', 'note', 'by'].forEach(k => { if (f.elements[k]) f.elements[k].value = c[k] || ''; });
+      $('[data-fu-who]', dlg).textContent = c.serial + ' ' + c.name;
+      $('[data-fu-clear]', dlg).hidden = !c.has;
+      if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+      f.elements.note.focus();
+    }));
+    $('[data-fu-cancel]', dlg).addEventListener('click', () => dlg.close());
+  })();
+
   /* Customer master list: add / edit / delete dialog */
   (() => {
     const dlg = $('#cust-dlg');

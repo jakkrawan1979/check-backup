@@ -135,6 +135,22 @@ class DashboardTest(unittest.TestCase):
         self.assertNotIn('id="manual"', records)
         self.assertIn('id="manual"', body.split('<div class="no-print">')[1])
 
+    def test_followup_note_from_the_page(self):
+        status, _, body = self.get(f'/?date={DAY.isoformat()}')
+        self.assertIn('data-followup=', body)
+        self.assertIn('id="fu-dlg"', body)
+        data = urllib.parse.urlencode({'token': cloud_job_web.TOKEN, 'action': 'bulk', 'date': DAY.isoformat()}).encode()
+        req = urllib.request.Request(self.base + '/followup', data=data, method='POST')
+        try:
+            self.opener.open(req)
+        except urllib.error.HTTPError as e:
+            self.assertEqual(e.code, 303)
+            location = e.headers['Location']
+        self.assertTrue(location.startswith(f'/?date={DAY.isoformat()}&notice='))
+        _, _, body = self.get(location.split('#')[0])
+        self.assertIn('แก้ไขแล้ว รอตรวจสอบวันถัดไป', body)
+        self.assertIn('แก้หมายเหตุ', body)
+
     def test_failures_listed_in_attention_block(self):
         _, _, body = self.get(f'/?date={DAY.isoformat()}')
         self.assertIn('ต้องตามต่อ', body)

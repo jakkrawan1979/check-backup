@@ -14,6 +14,7 @@ import cloud_customer_detail
 import cloud_customer_web
 import cloud_export
 import cloud_file_report
+import cloud_followup
 import cloud_job_web
 import cloud_settings_web
 import cloud_stats
@@ -160,36 +161,56 @@ def _card(service, label, item):
 {tape}{error}<p class="foot">ตรวจเมื่อ <time datetime="{esc(str(item.get("checked_at", "")), quote=True)}">{thai_time(item.get("checked_at"))}</time></p></article>'''
 
 
-def _attention(results, unchecked):
-    failures = [(label, r) for (_s, label), item in results for r in (item or {}).get('rows', [])
+def _attention(results, unchecked, day=None, notice=None):
+    failures = [(service, label, r) for (service, label), item in results for r in (item or {}).get('rows', [])
                 if r.get('status') != 'pass']
+    message = cloud_settings_web.notice_html(cloud_settings_web.take_notice(notice, 'attention'))
+    notes = cloud_followup.notes(day) if day else {}
     missing = [label for (_s, label), item in results if item is None or item.get('state') != 'complete']
     extra = (f'<p class="lead">ลูกค้าในแฟ้มหลักที่ยังไม่มีผลตรวจหรือรายการบันทึกของวันนี้ {unchecked} ราย — '
              f'<a href="#customers">ดูในแฟ้มหลัก</a></p>') if unchecked else ''
     if not failures and not missing:
-        return (f'<section id="attention" class="panel attention clear"><h2>ไม่มีรายการที่ต้องตาม</h2>'
+        return (f'<section id="attention" class="panel attention clear">{message}<h2>ไม่มีรายการที่ต้องตาม</h2>'
                 f'<p class="lead">ลูกค้าทุกรายในผลตรวจอัตโนมัติของวันนี้ผ่าน</p>{extra}</section>')
-    items = ''.join(f'<li><b>{esc(str(r.get("serial", "")))}</b><span class="svc">{label}</span>'
-                    f'<span>{esc(str(r.get("name", "")))} — {esc(str(r.get("reason") or "ไม่ระบุสาเหตุ"))}</span></li>'
-                    for label, r in failures)
+    rows = []
+    for service, label, r in failures:
+        serial = str(r.get('serial', ''))
+        entry = notes.get((service, serial, day.isoformat())) if day else None
+        again = ''
+        if day and not entry:
+            before = cloud_followup.previous(service, serial, day)
+            if before:
+                again = (f'<span class="followup"><span class="badge fail">เมื่อวานลงไว้ว่า “{esc(before["label"])}”'
+                         f' แต่วันนี้ยังไม่ผ่าน</span></span>')
+        rows.append(f'<li><b>{esc(serial)}</b><span class="svc">{label}</span>'
+                    f'<span>{esc(str(r.get("name", "")))} — {esc(str(r.get("reason") or "ไม่ระบุสาเหตุ"))}'
+                    f'{cloud_followup.badge(entry, service, serial, day) if entry else again}</span>'
+                    + (cloud_followup.button(service, serial, str(r.get("name", "")), day, entry) if day else '') + '</li>')
+    items = ''.join(rows)
+    pending = sum(1 for service, _l, r in failures
+                  if day and (service, str(r.get('serial', '')), day.isoformat()) not in notes)
     gap = (f'<p class="lead">ยังตรวจไม่ครบ: {", ".join(missing)} — ผลด้านล่างอาจยังไม่ใช่ภาพรวมทั้งหมด</p>'
            if missing else '')
     heading = f'ต้องตามต่อ {len(failures)} ราย' if failures else 'ผลตรวจยังไม่ครบ'
-    return (f'<section id="attention" class="panel attention"><h2>{heading}</h2>{gap}{extra}'
-            f'{"<ul>" + items + "</ul>" if items else ""}</section>')
+    bulk = cloud_followup.bulk_form(day.isoformat(), pending) if day else ''
+    return (f'<section id="attention" class="panel attention">{message}<h2>{heading}</h2>{gap}{extra}'
+            f'{"<ul>" + items + "</ul>" if items else ""}{bulk}</section>{cloud_followup.dialog() if day else ""}')
 
 
-def _auto_tables(results, query):
+def _auto_tables(results, query, day=None):
+    notes = cloud_followup.notes(day) if day else {}
     tables = []
     for (service, label), item in results:
         rows = []
         for i, r in enumerate((item or {}).get('rows', [])):
             ok = r.get('status') == 'pass'
             detail = r.get('detail') if ok else r.get('reason')
+            entry = None if ok or day is None else notes.get((service, str(r.get('serial', '')), day.isoformat()))
             rows.append(f'<tr id="r-{service}-{i}" data-status="{"pass" if ok else "fail"}">'
                         f'<td>{esc(str(r.get("serial", "")))}</td><td class="wrap-any">{esc(str(r.get("name", "")))}</td>'
                         f'<td><span class="badge {"pass" if ok else "fail"}">{"ผ่าน" if ok else "ไม่ผ่าน"}</span></td>'
-                        f'<td class="wrap-any">{esc(str(detail or ""))}</td></tr>')
+                        f'<td class="wrap-any">{esc(str(detail or ""))}'
+                        f'{cloud_followup.badge(entry, service, str(r.get("serial", "")), day) if entry else ""}</td></tr>')
         empty = 'ไม่มีรายการที่ตรงกับตัวกรอง' if rows else 'ยังไม่มีผลตรวจของบริการนี้ในวันนี้'
         tables.append(f'''<div class="service-table"><h3>{label}</h3><div class="tablewrap"><table>
 <thead><tr><th>รหัส</th><th>ลูกค้า</th><th>ผล</th><th>รายละเอียด</th></tr></thead><tbody>{"".join(rows)}</tbody></table>
@@ -315,9 +336,9 @@ def render(day, query='', nonce='', notice=None):
 <main id="content"><div class="wrap">
 {_part('summary', _head('ภาพรวมรายบริการ', 'ผลตรวจไฟล์สำรองของวันนี้ ตรวจโดย Cron ในเช้าวันถัดไป (เวลาไทย)')
        + f'<div class="cards">{"".join(_card(s, l, item) for (s, l), item in results)}</div>')}
-{_part('attention', _head('ต้องตามต่อ') + _attention(results, unchecked))}
+{_part('attention', _head('ต้องตามต่อ', 'ลงหมายเหตุรายการที่ไม่ผ่าน เช่น แก้ไขแล้ว รอตรวจสอบวันถัดไป') + _attention(results, unchecked, day, notice))}
 {_part('charts', _head('กราฟ วัน เดือน ปี', 'เลือกมุมมอง ช่วงเวลา และแหล่งข้อมูลได้ ทุกช่วงสิ้นสุดที่วันที่เลือกด้านบน') + _charts(day))}
-{_part('daily', _head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron') + _auto_tables(results, query))}
+{_part('daily', _head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron') + _auto_tables(results, query, day))}
 {_part('files', _head('ไฟล์ที่สำรองเข้าต่อ bucket', 'จำนวนไฟล์และขนาดที่เข้ามาในวันนี้ แยกตาม bucket พร้อมย้อนหลัง 7 วัน') + cloud_file_report.section(day, thai_date, link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso)))}
 {_part('customers', _head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก') + _customers(iso, statuses, master, notice))}
 {_part('records', _head('สรุปรายการบันทึก') + records)}
@@ -377,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
             cloud_job_web.handle_post(self, send_error_page)
         elif path == '/customers':
             cloud_customer_web.handle_post(self, send_error_page)
+        elif path == '/followup':
+            cloud_followup.handle_post(self, send_error_page)
         elif path == '/settings':
             cloud_settings_web.handle_post(self, send_error_page)
         else:

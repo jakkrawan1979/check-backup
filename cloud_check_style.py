@@ -140,7 +140,7 @@ main{padding:32px 0 56px}
 .attention h2{font-size:1.15rem;font-weight:800}
 .attention .lead{color:var(--muted);margin-top:4px}
 .attention ul{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px}
-.attention li{display:grid;grid-template-columns:110px 130px 1fr;gap:12px;padding:10px 14px;border-radius:var(--r-md);background:var(--fail-soft);align-items:baseline}
+.attention li{display:grid;grid-template-columns:110px 130px 1fr auto;gap:12px;padding:10px 14px;border-radius:var(--r-md);background:var(--fail-soft);align-items:baseline}
 .attention li b{font-weight:700}
 .attention li .svc{font-size:.85rem;color:var(--muted)}
 
@@ -372,6 +372,10 @@ tr.empty-file td{background:var(--fail-soft);color:var(--fail)}
 .csv-menu .dropdown-menu{left:auto;right:0;min-width:260px}
 @media print{.csv-menu{display:none!important}}
 @media (max-width:560px){.csv-menu .dropdown-menu{position:fixed;top:64px;left:12px;right:12px;min-width:0}}
+.followup{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin-left:6px}
+.attention li .btn-xs{justify-self:start}
+.followup-bulk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px}
+.followup-bulk input{max-width:260px}
 .settings fieldset{grid-column:1/-1;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px 16px;margin:0;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end}
 .settings legend{font-weight:700;padding:0 6px;max-width:100%;white-space:normal}
 .settings legend small{color:var(--muted);font-weight:400}

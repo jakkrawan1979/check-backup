@@ -12,6 +12,7 @@ from datetime import timedelta
 import cloud_check_history
 import cloud_customer_web
 import cloud_file_report
+import cloud_followup
 import cloud_job_web
 
 SERVICES = (('cloud-server', 'Cloud-Server'), ('cloud-backup', 'Cloud-Backup'))
@@ -52,7 +53,9 @@ def _backup(r):
 def daily(day, read):
     header = ['วันที่ข้อมูล', 'บริการ', 'Serial', 'ลูกค้า', 'ผล', 'เหตุผล / รายละเอียด', 'Bucket', 'ไฟล์ล่าสุด',
               'ขนาดไฟล์ล่าสุด (ไบต์)', 'เวลาไฟล์ล่าสุด', 'จำนวนไฟล์ทั้งหมด', 'ขนาดรวมทั้งหมด (ไบต์)',
-              'ไฟล์เข้าวันนั้น', 'ขนาดไฟล์เข้า (ไบต์)', 'ไฟล์ 0 ไบต์', 'ตรวจเมื่อ']
+              'ไฟล์เข้าวันนั้น', 'ขนาดไฟล์เข้า (ไบต์)', 'ไฟล์ 0 ไบต์', 'ตรวจเมื่อ', 'หมายเหตุติดตาม', 'ผู้ลงหมายเหตุ',
+              'ผลวันถัดไป']
+    notes = cloud_followup.notes(day)
     rows = []
     for service, label in SERVICES:
         doc = read(service, day.isoformat()) or {}
@@ -61,8 +64,16 @@ def daily(day, read):
             rows.append([day.isoformat(), label, r.get('serial'), r.get('name'), STATUS.get(r.get('status'), r.get('status')),
                          r.get('reason') or r.get('detail'), b.get('bucket'), b.get('key'), b.get('size'), b.get('modified'),
                          b.get('files'), b.get('total'), new.get('files'), new.get('bytes'), new.get('empty'),
-                         doc.get('checked_at')])
+                         doc.get('checked_at')] + _note(notes, service, str(r.get('serial', '')), day, read))
     return header, rows
+
+
+def _note(notes, service, serial, day, read):
+    entry = notes.get((service, serial, day.isoformat()))
+    if not entry:
+        return ['', '', '']
+    text = entry['label'] + (f' — {entry["note"]}' if entry.get('note') else '')
+    return [text, entry.get('by', ''), cloud_followup.outcome(service, serial, day, read)[1]]
 
 
 def files(day, read):
