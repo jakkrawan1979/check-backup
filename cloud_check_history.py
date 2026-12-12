@@ -9,6 +9,7 @@ from pathlib import Path
 BKK = timezone(timedelta(hours=7))
 DATA_DIR = Path(os.environ.get('CLOUD_CHECK_DATA_DIR', str(Path(__file__).resolve().parent.parent / 'data' / 'cloud-check-history')))
 SERVICES = {'cloud-server', 'cloud-backup'}
+MAX_FILES = 100          # file names kept per customer per day (counts and sizes cover every file)
 
 
 def _backup(found):
@@ -20,6 +21,19 @@ def _backup(found):
             'modified': moment.astimezone(BKK).isoformat(timespec='seconds')}
     if len(found) > 5:
         info['total'] = int(found[5])
+    if len(found) > 6:
+        arrivals = found[6] or []
+        by_bucket = {}
+        for b, _k, size, _m in arrivals:
+            entry = by_bucket.setdefault(str(b), {'files': 0, 'bytes': 0, 'empty': 0})
+            entry['files'] += 1
+            entry['bytes'] += int(size)
+            entry['empty'] += int(size) <= 0
+        info['new'] = {'files': len(arrivals), 'bytes': sum(int(a[2]) for a in arrivals),
+                       'empty': sum(int(a[2]) <= 0 for a in arrivals), 'by_bucket': by_bucket,
+                       'list': [{'bucket': str(b), 'key': str(k)[:300], 'size': int(size),
+                                 'modified': m.astimezone(BKK).isoformat(timespec='seconds')}
+                                for b, k, size, m in arrivals[:MAX_FILES]]}
     return info
 
 

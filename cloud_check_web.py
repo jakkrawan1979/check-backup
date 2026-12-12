@@ -12,6 +12,7 @@ import json
 import cloud_alerts
 import cloud_customer_detail
 import cloud_customer_web
+import cloud_file_report
 import cloud_job_web
 import cloud_settings_web
 import cloud_stats
@@ -78,6 +79,7 @@ def _navbar():
 <nav class="navlinks" aria-label="เมนูหลัก"><a href="#overview">ภาพรวม</a>
 <details class="dropdown"><summary>รายงาน</summary><div class="dropdown-menu">
 <a href="#daily">ผลตรวจรายลูกค้า<small>จาก Cron อัตโนมัติ</small></a>
+<a href="#files">ไฟล์เข้าต่อ bucket<small>จำนวนไฟล์และขนาดรายวัน</small></a>
 <a href="#customers">แฟ้มหลักลูกค้า<small>สถานะวันนี้ของลูกค้าทุกราย</small></a>
 <a href="#charts">กราฟ วัน เดือน ปี<small>แนวโน้มผ่าน/ไม่ผ่าน</small></a>
 <a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
@@ -238,7 +240,7 @@ def _head(title, text='', cls=''):
 
 # Sections a printed report can contain: (part id, label in the print dialog).
 PRINT_PARTS = (('summary', 'ภาพรวมรายบริการ'), ('attention', 'ต้องตามต่อ'), ('charts', 'กราฟ'),
-               ('daily', 'ผลตรวจอัตโนมัติรายลูกค้า'), ('customers', 'แฟ้มหลักลูกค้า'),
+               ('daily', 'ผลตรวจอัตโนมัติรายลูกค้า'), ('files', 'ไฟล์เข้าต่อ bucket'), ('customers', 'แฟ้มหลักลูกค้า'),
                ('records', 'สรุปรายการบันทึก'))
 
 
@@ -312,6 +314,7 @@ def render(day, query='', nonce='', notice=None):
 {_part('attention', _head('ต้องตามต่อ') + _attention(results, unchecked))}
 {_part('charts', _head('กราฟ วัน เดือน ปี', 'เลือกมุมมอง ช่วงเวลา และแหล่งข้อมูลได้ ทุกช่วงสิ้นสุดที่วันที่เลือกด้านบน') + _charts(day))}
 {_part('daily', _head('ผลตรวจอัตโนมัติรายลูกค้า', 'เป็นผลการตรวจไฟล์ ไม่ใช่สถานะการจบงานของ Cron') + _auto_tables(results, query))}
+{_part('files', _head('ไฟล์ที่สำรองเข้าต่อ bucket', 'จำนวนไฟล์และขนาดที่เข้ามาในวันนี้ แยกตาม bucket พร้อมย้อนหลัง 7 วัน') + cloud_file_report.section(day, thai_date, link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso)))}
 {_part('customers', _head('แฟ้มหลักลูกค้า', 'ลูกค้าทุกรายตามแฟ้มหลัก พร้อมสถานะของวันนี้จากผลอัตโนมัติและรายการที่บันทึก') + _customers(iso, statuses, master, notice))}
 {_part('records', _head('สรุปรายการบันทึก') + records)}
 <div class="no-print">{_head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') if manual else ''}{manual}

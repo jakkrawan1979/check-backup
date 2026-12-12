@@ -209,9 +209,12 @@ class Client:
             out += [(p.findtext(f'{ns}Prefix') or '').rstrip('/') for p in root.iter(f'{ns}CommonPrefixes')]
         return [f for f in out if f]
 
-    def newest(self, bucket, prefix=''):
-        """(key, size, last_modified UTC, object count, bucket, total bytes) of the newest object, or None."""
-        best, count, total = None, 0, 0
+    def newest(self, bucket, prefix='', since=None):
+        """(key, size, last_modified UTC, object count, bucket, total bytes, arrivals) of the newest object, or None.
+
+        arrivals: [(bucket, key, size, last_modified)] of objects modified after `since` (newest first).
+        """
+        best, count, total, arrivals = None, 0, 0, []
         for root, ns in self._pages(bucket, {'prefix': prefix} if prefix else {}):
             for item in root.iter(f'{ns}Contents'):
                 key = item.findtext(f'{ns}Key') or ''
@@ -221,9 +224,12 @@ class Client:
                 moment = _parse_time(item.findtext(f'{ns}LastModified') or '')
                 size = int(item.findtext(f'{ns}Size') or 0)
                 total += size
+                if since is not None and moment > since:
+                    arrivals.append((bucket, key, size, moment))
                 if best is None or moment > best[2]:
                     best = (key, size, moment)
-        return None if best is None else (*best, count, bucket, total)
+        arrivals.sort(key=lambda a: a[3], reverse=True)
+        return None if best is None else (*best, count, bucket, total, arrivals)
 
 
 def serial_pattern(serial):
@@ -252,6 +258,24 @@ def human_size(n):
         if n < 1024 or unit == 'TB':
             return f'{n:.0f} {unit}' if unit == 'B' else f'{n:.1f} {unit}'
         n /= 1024
+
+
+ARRIVAL_WINDOW = timedelta(hours=24)       # "files backed up that day" = modified in the 24 h before the check
+NAMES_IN_LEDGER = 480                       # characters of file names kept in the ledger's name column
+
+
+def file_names(arrivals, limit=NAMES_IN_LEDGER):
+    """'a.bak (1.2 GB), b.bak (0 B)…' for the ledger, newest first, cut to `limit` characters."""
+    parts, used = [], 0
+    for i, (_bucket, key, size, _moment) in enumerate(arrivals):
+        part = f'{key.rsplit("/", 1)[-1] or key} ({human_size(size)})'
+        rest = len(arrivals) - i
+        if used + len(part) + 2 > limit - (12 if rest > 1 else 0):
+            parts.append(f'… อีก {rest} ไฟล์')
+            break
+        parts.append(part)
+        used += len(part) + 2
+    return ', '.join(parts)
 
 
 def judge(found, now, max_age_hours):
@@ -367,15 +391,20 @@ def check_service(service, target, db_path, now, environ=os.environ, opener=None
             rows.append((serial, company, 'fail', 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'))
             details[serial] = None
             continue
-        found, problem = None, None
+        found, problem, arrivals = None, None, []
         for bucket, folder in where[serial]:
             try:
-                hit = client.newest(bucket, folder)
+                hit = client.newest(bucket, folder, since=now - ARRIVAL_WINDOW)
             except CheckError as exc:
                 problem = f'ตรวจไม่ได้ ({bucket}): {exc}'
                 continue
+            if hit:
+                arrivals += hit[6]
             if hit and (found is None or hit[2] > found[2]):
                 found = hit
+        if found is not None:
+            arrivals.sort(key=lambda a: a[3], reverse=True)
+            found = (*found[:6], arrivals)
         if found is None and problem:
             status, text = 'fail', problem
             errors += 1
@@ -399,16 +428,24 @@ def write_ledger(db_path, service, day, rows, details, storage):
         backup = service == 'cloud-backup'
         for serial, company, status, _text in rows:
             found = details.get(serial)
+            names, count = '', ''
             if found:
                 local = found[2].astimezone(BKK)
                 bdate, btime, size = local.strftime('%Y-%m-%d'), local.strftime('%H:%M:%S'), human_size(found[1])
-                where = f'{storage}: {found[4]}'
+                arrivals = found[6] if len(found) > 6 else []
+                buckets = sorted({a[0] for a in arrivals}) or [found[4]]
+                where = f'{storage}: {", ".join(buckets)}'
+                if arrivals:
+                    size = human_size(sum(a[2] for a in arrivals))
+                    count = f'{len(arrivals)} ไฟล์'
+                    names = file_names(arrivals)
             else:
                 bdate, btime, size, where = '', '', '', storage
+            # Cloud-Server: size column = size of the day's files; Cloud-Backup: "Size / ฐาน" = number of files
             db.execute('INSERT OR REPLACE INTO job_entries VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
                 service, f'auto-{day}-{serial}', day, serial, company, 'ผ่าน' if status == 'pass' else 'ไม่ผ่าน',
-                REVIEWER, REVIEWER, where, bdate, btime, '' if backup else size, size if backup else '',
-                '', '', 'auto'))
+                REVIEWER, REVIEWER, where, bdate, btime, size if not backup else '',
+                (f'{count} · {size}' if count else size) if backup else '', names, '', 'auto'))
 
 
 def recording(target):

@@ -112,6 +112,34 @@ class CustomerWebTest(unittest.TestCase):
         self.assertNotIn('<b>.bak', html)
         self.assertIsNone(ccd.body('cloud-server', 'NOPE-1', day, str))
 
+    def test_file_report_per_bucket(self):
+        import cloud_file_report as cfr
+
+        def doc(day, files):
+            rows = []
+            for serial, bucket, sizes in files:
+                lst = [{'bucket': bucket, 'key': f'{serial}/f{i}.bak', 'size': n, 'modified': f'{day}T02:00:00+07:00'}
+                       for i, n in enumerate(sizes)]
+                by = {bucket: {'files': len(sizes), 'bytes': sum(sizes), 'empty': sum(n == 0 for n in sizes)}} if sizes else {}
+                rows.append({'serial': serial, 'status': 'pass', 'backup': {'bucket': bucket, 'new': {
+                    'files': len(sizes), 'bytes': sum(sizes), 'empty': sum(n == 0 for n in sizes),
+                    'by_bucket': by, 'list': lst}}})
+            return {'rows': rows}
+        docs = {('cloud-server', '2026-12-10'): doc('2026-12-10', [('A', 'shared', [1024, 2048]), ('B', 'shared', [0]),
+                                                                    ('C', 'cs.c', [])]),
+                ('cloud-server', '2026-12-09'): doc('2026-12-09', [('A', 'shared', [1]), ('C', 'cs.c', [5, 5, 5])])}
+        report = cfr.per_bucket(docs[('cloud-server', '2026-12-10')])
+        self.assertEqual(report['shared'], {'files': 3, 'bytes': 3072, 'empty': 1, 'customers': ['A', 'B']})
+        self.assertEqual(report['cs.c']['files'], 0)
+        self.assertIsNone(cfr.per_bucket({'rows': [{'serial': 'A', 'backup': {'bucket': 'x'}}]}))   # older history
+        html = cfr.section(date(2026, 12, 10), lambda d: d.isoformat() + ' 2569',
+                           read=lambda s, d: docs.get((s, d)))
+        self.assertIn('ไฟล์เข้า\n3 ไฟล์', html)
+        self.assertIn('1 ไฟล์ 0 ไบต์', html)
+        self.assertIn('ไม่มีไฟล์เข้า 1 bucket', html)
+        self.assertLess(html.index('cs.c'), html.index('<code>shared'))            # problems listed first
+        self.assertIn('ยังไม่มีรายชื่อไฟล์', html)                                   # Cloud-Backup has none
+
     def test_validation(self):
         for fields, words in [(dict(serial='bad serial!', company='x'), 'Serial'),
                               (dict(serial='OK-1', company=''), 'ชื่อลูกค้า'),

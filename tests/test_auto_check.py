@@ -166,9 +166,16 @@ class AutoCheckTest(unittest.TestCase):
         # bucket named after the serial; newest file wins, shown in Bangkok time with the bucket
         self.assertEqual(rows['12-3456']['status'], 'pass')
         self.assertEqual(rows['12-3456']['detail'], '5.0 MB · 2026-12-11 02:00 · bk-12-3456-daily')
-        self.assertEqual(rows['12-3456']['backup'], {
+        backup = rows['12-3456']['backup']
+        self.assertEqual({k: backup[k] for k in ('bucket', 'key', 'size', 'files', 'total', 'modified')}, {
             'bucket': 'bk-12-3456-daily', 'key': 'db-new.bak', 'size': 5 * 1024 ** 2, 'files': 2,
             'total': 5 * 1024 ** 2 + 100, 'modified': '2026-12-11T02:00:00+07:00'})
+        self.assertEqual(backup['new'], {
+            'files': 1, 'bytes': 5 * 1024 ** 2, 'empty': 0,
+            'by_bucket': {'bk-12-3456-daily': {'files': 1, 'bytes': 5 * 1024 ** 2, 'empty': 0}},
+            'list': [{'bucket': 'bk-12-3456-daily', 'key': 'db-new.bak', 'size': 5 * 1024 ** 2,
+                      'modified': '2026-12-11T02:00:00+07:00'}]})
+        self.assertEqual(rows['D-1000']['backup']['new']['empty'], 1)        # 0-byte file is counted as empty
         self.assertNotIn('backup', rows['12-3462'])
         # serial without the dash inside the bucket name; old file fails
         self.assertEqual(rows['12-3457']['reason'], 'ไฟล์ล่าสุดเก่ากว่า 3 วัน (2026-12-08 07:00 · cloud123457)')
@@ -228,13 +235,15 @@ class AutoCheckTest(unittest.TestCase):
         self.run_check()
         self.run_check()
         with closing(sqlite3.connect(self.db)) as db:
-            auto = db.execute("SELECT serial,status,reviewer,storage,backup_date,db_count FROM job_entries "
+            auto = db.execute("SELECT serial,status,reviewer,storage,backup_date,db_count,db_names FROM job_entries "
                               "WHERE source='auto' ORDER BY serial").fetchall()
             manual = db.execute("SELECT count(*) FROM job_entries WHERE source='manual'").fetchone()[0]
         self.assertEqual(len(auto), 8)
         self.assertEqual(manual, 1)
         ok = [r for r in auto if r[0] == '12-3456'][0]
-        self.assertEqual(ok[1:], ('ผ่าน', 'ระบบอัตโนมัติ', 'IDrive e2: bk-12-3456-daily', '2026-12-11', '5.0 MB'))
+        # only the file modified in the 24 h before the check counts as that day's backup (db-old.bak is 3 days old)
+        self.assertEqual(ok[1:], ('ผ่าน', 'ระบบอัตโนมัติ', 'IDrive e2: bk-12-3456-daily', '2026-12-11',
+                                  '1 ไฟล์ · 5.0 MB', 'db-new.bak (5.0 MB)'))
         missing = [r for r in auto if r[0] == '12-3462'][0]
         self.assertEqual(missing[1], 'ไม่ผ่าน')
         self.assertEqual(missing[3], 'IDrive e2')
@@ -248,6 +257,15 @@ class AutoCheckTest(unittest.TestCase):
             has = db.execute("SELECT 1 FROM sqlite_master WHERE name='job_entries'").fetchone()
             n = db.execute("SELECT count(*) FROM job_entries WHERE source='auto'").fetchone()[0] if has else 0
         self.assertEqual(n, 0)
+
+    def test_file_names_are_cut_for_the_ledger(self):
+        moment = NOW
+        many = [('b', f'folder/file-{i:03d}.bak', 1024 * i, moment) for i in range(60)]
+        text = cac.file_names(many)
+        self.assertLessEqual(len(text), cac.NAMES_IN_LEDGER)
+        self.assertTrue(text.startswith('file-000.bak (0 B), file-001.bak (1.0 KB)'))
+        self.assertRegex(text, r'… อีก \d+ ไฟล์$')
+        self.assertEqual(cac.file_names(many[:2]), 'file-000.bak (0 B), file-001.bak (1.0 KB)')
 
     def test_dry_run_writes_nothing(self):
         self.run_check(dry_run=True)

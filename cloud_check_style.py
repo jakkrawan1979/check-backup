@@ -357,6 +357,16 @@ dl.facts code,.customer-page code{font-size:.85rem;background:var(--bg);padding:
 .sizebar i{display:block;height:100%;background:var(--teal);border-radius:3px}
 @media (max-width:900px){.customer-grid{grid-template-columns:1fr}}
 @media (max-width:560px){dl.facts{grid-template-columns:1fr;gap:2px}dl.facts dd{margin-bottom:8px}}
+th.num,td.num{text-align:right;white-space:nowrap}
+.files-table td:first-child code{white-space:nowrap}
+.files-table td.zero{color:var(--fail);font-weight:700}
+.files-list{margin-top:12px;max-height:340px}
+.files-list td,.files-list th{font-size:.85rem;padding:6px 10px}
+tr.empty-file td{background:var(--fail-soft);color:var(--fail)}
+.day-files summary{cursor:pointer;color:var(--teal-dark);font-weight:600;white-space:nowrap}
+.day-files[open] summary{margin-bottom:6px}
+.day-files .files-list{margin-top:4px;min-width:420px}
+@media print{.day-files .files-list{max-height:none}}
 .settings fieldset{grid-column:1/-1;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px 16px;margin:0;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end}
 .settings legend{font-weight:700;padding:0 6px;max-width:100%;white-space:normal}
 .settings legend small{color:var(--muted);font-weight:400}

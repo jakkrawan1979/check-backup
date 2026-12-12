@@ -86,6 +86,21 @@ def _when(iso, thai_date):
     return f'{_h(thai_date(moment.date()))} {moment:%H:%M} น.'
 
 
+def files_table(new, thai_date, brief=False):
+    """The files that came in on one day: name, bucket, size (0 B in red), time."""
+    rows = []
+    for f in new.get('list') or []:
+        empty = int(f.get('size') or 0) <= 0
+        rows.append(f'<tr{" class=empty-file" if empty else ""}><td class="wrap-any"><code>{_h(f.get("key"))}</code></td>'
+                    + ('' if brief else f'<td><code>{_h(f.get("bucket"))}</code></td>')
+                    + f'<td class="num">{human_size(f.get("size"))}</td><td>{_when(f.get("modified"), thai_date)}</td></tr>')
+    more = int(new.get('files') or 0) - len(new.get('list') or [])
+    extra = f'<p class="count">แสดง {len(rows)} ไฟล์ล่าสุด จากทั้งหมด {int(new.get("files") or 0):,} ไฟล์</p>' if more > 0 else ''
+    head = '<th>ชื่อไฟล์</th>' + ('' if brief else '<th>Bucket</th>') + '<th class="num">ขนาด</th><th>เวลา</th>'
+    return (f'<div class="tablewrap files-list"><table><thead><tr>{head}</tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>{extra}')
+
+
 def body(service, serial, day, thai_date, icon_back='', notice=None):
     """Page body HTML, or None when the customer is not in the master list nor in any history."""
     label = cloud_job_web.SERVICES[service]
@@ -133,10 +148,18 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
                      ('จำนวนไฟล์ทั้งหมด', f'{int(b.get("files") or 0):,} ไฟล์')]
             if 'total' in b:
                 rows.append(('ขนาดรวมทั้งหมด', human_size(b.get('total'))))
+            if 'new' in b:
+                n = b['new']
+                buckets = ', '.join(f'{_h(k)}: {v.get("files", 0):,}' for k, v in (n.get('by_bucket') or {}).items())
+                empty = f' <span class="badge fail">{n["empty"]} ไฟล์ 0 ไบต์</span>' if n.get('empty') else ''
+                rows.append(('ไฟล์เข้าวันนั้น', f'<b>{int(n.get("files") or 0):,} ไฟล์</b> · {human_size(n.get("bytes"))}{empty}'
+                             + (f'<br><small>{buckets}</small>' if buckets else '')))
         elif r.get('detail'):
             rows.append(('รายละเอียด', _h(r.get('detail'))))
             rows.append(('', '<small class="count">ไฟล์ล่าสุด จำนวนไฟล์ และขนาดรวม จะแสดงหลังการตรวจอัตโนมัติรอบถัดไป</small>'))
         newest = '<dl class="facts">' + ''.join(f'<dt>{k}</dt><dd>{v}</dd>' for k, v in rows) + '</dl>'
+        if b.get('new', {}).get('list'):
+            newest += files_table(b['new'], thai_date)
     else:
         newest = f'<p class="count">ไม่มีผลตรวจอัตโนมัติของลูกค้านี้ใน {DAYS} วันล่าสุด</p>'
     if bucket:
@@ -150,7 +173,7 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
     for d, r, _doc in hist[:last + 1]:
         if not r:
             trs.append(f'<tr data-status="none"><td>{_h(thai_date(d))}</td><td><span class="badge none">ไม่มีผล</span></td>'
-                       '<td>-</td><td>-</td><td>-</td><td>-</td><td></td></tr>')
+                       '<td>-</td><td>-</td><td>-</td><td>-</td><td>-</td><td></td></tr>')
             continue
         b = r.get('backup') or {}
         ok = r.get('status') == 'pass'
@@ -158,16 +181,25 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
         bar = (f'<span class="sizebar" aria-hidden="true"><i style="width:{max(2, round(total * 100 / peak))}%"></i></span>'
                if total else '')
         files = f'{int(b.get("files") or 0):,}' if b else '-'
+        n = b.get('new')
+        if n is None:
+            arrived = '-'
+        else:
+            arrived = f'{int(n.get("files") or 0):,} · {human_size(n.get("bytes"))}'
+            if n.get('empty'):
+                arrived += f' <span class="badge fail">0 B ×{n["empty"]}</span>'
+            if n.get('list'):
+                arrived = f'<details class="day-files"><summary>{arrived}</summary>{files_table(n, thai_date, brief=True)}</details>'
         trs.append(f'<tr data-status="{"pass" if ok else "fail"}"><td>{_h(thai_date(d))}</td>'
                    f'<td><span class="badge {"pass" if ok else "fail"}">{"ผ่าน" if ok else "ไม่ผ่าน"}</span></td>'
                    f'<td>{_when(b.get("modified"), thai_date) if b else "-"}</td>'
                    f'<td>{human_size(b.get("size")) if b else "-"}</td>'
-                   f'<td>{files}</td>'
+                   f'<td>{files}</td><td>{arrived}</td>'
                    f'<td>{(human_size(b.get("total")) + bar) if b.get("total") is not None else "-"}</td>'
                    f'<td class="wrap-any">{_h(r.get("reason") or r.get("detail") or "")}</td></tr>')
     hist_html = (f'<p class="count">ไม่มีผลตรวจอัตโนมัติใน {DAYS} วันล่าสุด</p>' if last < 0 else
                  '<div class="tablewrap"><table><thead><tr><th>ข้อมูลวันที่</th><th>ผล</th><th>ไฟล์ล่าสุดเมื่อ</th>'
-                 '<th>ขนาดไฟล์ล่าสุด</th><th>จำนวนไฟล์</th><th>ขนาดรวม</th><th>รายละเอียด</th></tr></thead>'
+                 '<th>ขนาดไฟล์ล่าสุด</th><th>จำนวนไฟล์</th><th>ไฟล์เข้า (กดดูชื่อ)</th><th>ขนาดรวม</th><th>รายละเอียด</th></tr></thead>'
                  f'<tbody>{"".join(trs)}</tbody></table></div>')
 
     # ledger entries
