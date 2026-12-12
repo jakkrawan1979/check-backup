@@ -80,14 +80,25 @@ def section(notice=None):
     sec = email.get('security', 'starttls')
     sec_opts = ''.join(f'<option value="{v}"{" selected" if v == sec else ""}>{lbl}</option>' for v, lbl in (
         ('starttls', 'STARTTLS (port 587)'), ('ssl', 'SSL/TLS (port 465)'), ('none', 'ไม่เข้ารหัส')))
+    targets = config.get('targets') or {}
+    labels = cloud_job_web.SERVICES
+    record_boxes = ''.join(
+        f'<label class="radio"><input type="checkbox" name="record" value="{svc}"'
+        f'{" checked" if (targets.get(svc) or {}).get("record_ledger", True) is not False else ""}> {labels[svc]}</label>'
+        for svc in labels if svc in targets)
+    recording = [labels[svc] for svc in labels
+                 if svc in targets and (targets.get(svc) or {}).get('record_ledger', True) is not False]
     channels = [c for c, on in (('Discord', hook_set), ('อีเมล', bool(email.get('host')))) if on]
     status = (f'<p class="settings-status"><span>ตรวจครั้งถัดไป <b>{_h(_when(nxt.isoformat()) if nxt else "-")}</b></span>'
               f'<span>ตรวจล่าสุด <b>{_h(_when(state.get("last_run")))}</b></span>'
-              f'<span>แจ้งเตือนทาง <b>{_h(", ".join(channels) or "ยังไม่ได้ตั้ง")}</b></span></p>')
+              f'<span>แจ้งเตือนทาง <b>{_h(", ".join(channels) or "ยังไม่ได้ตั้ง")}</b></span>'
+              f'<span>บันทึกลงรายการ <b>{_h(", ".join(recording) or "ปิดอยู่")}</b></span></p>')
     return f'''<section id="settings" class="panel entry settings">{message}{status}
 <form method="post" action="/settings"><input type="hidden" name="token" value="{cloud_job_web.TOKEN}">
 <fieldset class="wide-all"><legend>เวลาตรวจทุกวัน <small>(เวลาไทย สูงสุด {cloud_settings.MAX_TIMES} เวลา เว้นว่างช่องที่ไม่ใช้)</small></legend>
 <div class="times">{time_inputs}</div></fieldset>
+<fieldset class="wide-all"><legend>บันทึกผลตรวจลงรายการทุกวัน <small>(ติ๊ก = บันทึกผลอัตโนมัติลงรายการตรวจประจำวัน · ไม่ติ๊ก = ตรวจและแจ้งเตือนอย่างเดียว)</small></legend>
+<input type="hidden" name="record_form" value="1">{record_boxes or '<p class="count">ยังไม่มีบริการที่ตั้งค่าการตรวจอัตโนมัติ</p>'}</fieldset>
 <fieldset class="wide-all"><legend>ส่งแจ้งเตือนเมื่อ</legend>
 <label class="radio"><input type="radio" name="when" value="problems"{" checked" if when != "always" else ""}> มีรายการไม่ผ่าน หรือตรวจไม่ครบ</label>
 <label class="radio"><input type="radio" name="when" value="always"{" checked" if when == "always" else ""}> ทุกครั้งที่ตรวจ</label></fieldset>
@@ -156,6 +167,11 @@ def apply(data):
                                        one('smtp_from'), one('smtp_to'), user, password)
     cloud_settings.write_env({'DISCORD_WEBHOOK_URL': hook, 'SMTP_USER': user if email else env.get('SMTP_USER', ''),
                               'SMTP_PASSWORD': password if email else env.get('SMTP_PASSWORD', '')})
+    if one('record_form'):
+        chosen = set(data.get('record', []))
+        for svc, target in (config.get('targets') or {}).items():
+            if isinstance(target, dict):
+                target['record_ledger'] = svc in chosen
     config['schedule'] = times
     notify = config.setdefault('notify', {})
     notify['when'] = when

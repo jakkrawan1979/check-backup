@@ -411,6 +411,11 @@ def write_ledger(db_path, service, day, rows, details, storage):
                 '', '', 'auto'))
 
 
+def recording(target):
+    """Whether results of this service go into the daily ledger (setting "record_ledger", default on)."""
+    return target.get('record_ledger', True) is not False
+
+
 def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.environ, opener=None, out=sys.stdout,
         notify_opener=None, smtp_factory=None):
     now = now or datetime.now(timezone.utc)
@@ -436,7 +441,9 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         if dry_run:
             continue
         cloud_check_history.save(service, rows, error, now.astimezone(BKK), details=details)
-        if rows and not error:
+        if rows and not error and not recording(target):
+            print(f'  ไม่บันทึกลงรายการ (ปิดการบันทึกของ {service} ไว้ในหน้าตั้งค่า)', file=out)
+        if rows and not error and recording(target):
             write_ledger(db_path, service, day, rows, details, target.get('storage_label') or service)
     if not dry_run:
         sent = cloud_notify.notify(config, day, results, environ, opener=notify_opener, smtp_factory=smtp_factory)

@@ -160,7 +160,8 @@ class SettingsWebTest(unittest.TestCase):
             p.stop()
 
     def setUp(self):
-        cloud_settings.CONFIG.write_text(json.dumps({'schedule': ['06:15'], 'targets': {}}), encoding='utf-8')
+        cloud_settings.CONFIG.write_text(json.dumps({'schedule': ['06:15'], 'targets': {'cloud-server': {}, 'cloud-backup': {}}}),
+                                         encoding='utf-8')
         cloud_settings.ENV_FILE.write_text("AWS_ACCESS_KEY_ID='AKIAKEEP'\nAWS_SECRET_ACCESS_KEY='KEEPSECRET'\n",
                                            encoding='utf-8')
         os.chmod(cloud_settings.ENV_FILE, 0o600)
@@ -207,6 +208,16 @@ class SettingsWebTest(unittest.TestCase):
         # the clear box removes the hook
         self.request('/settings', self.form(discord_url='', discord_clear='1'), origin=self.base)
         self.assertEqual(cloud_settings.read_env()['DISCORD_WEBHOOK_URL'], '')
+
+    def test_record_ledger_switch(self):
+        _, _, page = self.request('/')
+        self.assertEqual(len(re.findall(r'name="record" value="cloud-(server|backup)" checked', page)), 2)
+        self.request('/settings', self.form(record_form='1', record=['cloud-server']), origin=self.base)
+        targets = json.loads(cloud_settings.CONFIG.read_text(encoding='utf-8'))['targets']
+        self.assertEqual((targets['cloud-server']['record_ledger'], targets['cloud-backup']['record_ledger']),
+                         (True, False))
+        _, _, page = self.request('/')
+        self.assertIn('name="record" value="cloud-backup">', page)
 
     def test_rejections(self):
         before = cloud_settings.CONFIG.read_text(encoding='utf-8')

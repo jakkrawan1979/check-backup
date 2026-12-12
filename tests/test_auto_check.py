@@ -239,6 +239,16 @@ class AutoCheckTest(unittest.TestCase):
         self.assertEqual(missing[1], 'ไม่ผ่าน')
         self.assertEqual(missing[3], 'IDrive e2')
 
+    def test_record_ledger_off_keeps_history_only(self):
+        self.config['targets']['cloud-backup']['record_ledger'] = False
+        code, out = self.run_check()
+        self.assertIn('ไม่บันทึกลงรายการ', out)
+        self.assertEqual(self.history()['state'], 'complete')
+        with closing(sqlite3.connect(self.db)) as db:
+            has = db.execute("SELECT 1 FROM sqlite_master WHERE name='job_entries'").fetchone()
+            n = db.execute("SELECT count(*) FROM job_entries WHERE source='auto'").fetchone()[0] if has else 0
+        self.assertEqual(n, 0)
+
     def test_dry_run_writes_nothing(self):
         self.run_check(dry_run=True)
         self.assertFalse((self.dir / 'history').exists())

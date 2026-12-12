@@ -10,6 +10,8 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
 - **Customer master list** (see below).
 - **Settings on the web page (ตั้งค่าเวลาและแจ้งเตือน)**: menu รายงาน → ตั้งค่าเวลาและแจ้งเตือน. Set up to 4 daily
   check times, when to notify, the Discord webhook and the SMTP e-mail settings, then บันทึก or บันทึกและส่งข้อความทดสอบ.
+  **บันทึกผลตรวจลงรายการทุกวัน**: tick Cloud-Server / Cloud-Backup to write the automatic results into the daily
+  ledger (`record_ledger`, default on); untick to only check, keep the history and notify.
   New times apply within 5 minutes. The webhook and SMTP password are write-only: the page never shows them again
   (leave blank to keep, tick เลิกใช้ Discord to remove). AWS / IDrive e2 keys cannot be seen or changed on the web.
 - **Daily in-page notifications (แจ้งเตือนหน้าเว็บรายวัน)**: a bell in the top bar lists one alert per day for the
