@@ -142,9 +142,10 @@ run() {
   fi
 }
 
+# The service's output is tagged with SyslogIdentifier (unit filters miss lines of short-lived processes).
 show_log() {
-  if [ "$IS_ROOT" = 1 ]; then journalctl _UID="$OWNER_UID" _SYSTEMD_USER_UNIT="$UNIT.service" -n "${1:-30}" --no-pager || true
-  else journalctl --user -u "$UNIT.service" -n "${1:-30}" --no-pager || true; fi
+  if [ "$IS_ROOT" = 1 ]; then journalctl _UID="$OWNER_UID" -t "$UNIT" -n "${1:-30}" --no-pager || true
+  else journalctl --user -t "$UNIT" -n "${1:-30}" --no-pager || true; fi
 }
 
 status() {
@@ -201,6 +202,7 @@ Environment=APP_DIR=$APP_DIR BRANCH=$BRANCH KEEP_BACKUPS=$KEEP_BACKUPS
 ExecStart=/bin/bash $SELF run
 TimeoutStartSec=20min
 Nice=10
+SyslogIdentifier=$UNIT
 EOF
   as_owner sh -c "cat > '$UNIT_DIR/$UNIT.timer'" <<EOF
 [Unit]
