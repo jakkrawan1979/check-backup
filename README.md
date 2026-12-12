@@ -79,6 +79,12 @@ python3 cloud_customer_import.py jobs.sqlite3 CLOUD-SERVER.sql CLOUD-BACKUP.sql
 - **Report: files per bucket (ไฟล์ที่สำรองเข้าต่อ bucket)**, section `#files` on the dashboard and in the print
   dialog: per service, each bucket with its customers, files that came in, total size, 0-byte files, and the
   count for each of the last 7 days. Buckets with no new file or with 0-byte files are listed first.
+- **CSV export (ดาวน์โหลด CSV)**: the **CSV** button in the top bar downloads, for the selected day: automatic results
+  per customer, the list of files that came in (numbered, with sizes), files per bucket (with the 7-day counts), the
+  customer master list (with what is backed up), and the ledger for the day, month or year. The customer page has
+  its own **CSV** (30-day history with file names). URL: `/export.csv?report=daily|files|buckets|customers|ledger|customer`
+  `&date=YYYY-MM-DD[&period=day|month|year][&service=…&serial=…]`. Files are UTF-8 with BOM (Thai opens correctly in
+  Excel); cells starting with `= + - @` get a leading `'` so they are never run as formulas.
 - Changes made on the web win over a later re-import: the importer leaves rows added, edited or deleted on the web
   as they are (their `imported_at` starts with `web `).
 
@@ -180,7 +186,7 @@ check works, otherwise the two overwrite each other.
 - `cloud_customer_import.py` — import the customer master dumps into the `customers` table.
 - `cloud_job_import.py` — import the original HeidiSQL Cloud-Server/Cloud-Backup dumps into SQLite.
 - `cloud_check_history.py` — automatic daily JSON history writer/reader (used by the Cron scripts).
-- `cloud_auto_check.py` — automatic check against AWS S3 / IDrive e2 (see above); `cloud_notify.py` — Discord / e-mail notifications; `cloud_settings.py` / `cloud_settings_web.py` — schedule, settings files and the web settings form; `cloud_alerts.py` — daily in-page alerts (bell); `cloud_customer_web.py` — add / edit / delete customers on the page; `cloud_customer_detail.py` — the per-customer backup page; `cloud_file_report.py` — files per bucket per day; `deploy/setup-auto-check.sh`, `deploy/auto_check.example.json`.
+- `cloud_auto_check.py` — automatic check against AWS S3 / IDrive e2 (see above); `cloud_notify.py` — Discord / e-mail notifications; `cloud_settings.py` / `cloud_settings_web.py` — schedule, settings files and the web settings form; `cloud_alerts.py` — daily in-page alerts (bell); `cloud_customer_web.py` — add / edit / delete customers on the page; `cloud_customer_detail.py` — the per-customer backup page; `cloud_file_report.py` — files per bucket per day; `cloud_export.py` — CSV downloads; `deploy/setup-auto-check.sh`, `deploy/auto_check.example.json`.
 - `cloud-check-web.service` — example user-level systemd unit.
 
 ## Run locally with demo data

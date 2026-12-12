@@ -140,6 +140,45 @@ class CustomerWebTest(unittest.TestCase):
         self.assertLess(html.index('cs.c'), html.index('<code>shared'))            # problems listed first
         self.assertIn('ยังไม่มีรายชื่อไฟล์', html)                                   # Cloud-Backup has none
 
+    def test_csv_exports(self):
+        import csv as csvmod
+        import io
+        import cloud_export as ce
+        day = date(2026, 12, 10)
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='=HYPERLINK("x")',
+                       items='MSSQL\nPayroll', orig_service='cloud-server', orig_serial='WA-TA-00'))
+        doc = {'checked_at': '2026-12-11T06:15:00+07:00', 'rows': [
+            {'serial': 'WA-TA-00', 'name': 'Old', 'status': 'pass', 'detail': 'ok', 'backup': {
+                'bucket': 'cs.wak', 'key': 'a.bak', 'size': 10, 'files': 2, 'total': 20,
+                'modified': '2026-12-11T02:00:00+07:00',
+                'new': {'files': 2, 'bytes': 10, 'empty': 1, 'by_bucket': {'cs.wak': {'files': 2, 'bytes': 10, 'empty': 1}},
+                        'list': [{'bucket': 'cs.wak', 'key': 'a.bak', 'size': 10, 'modified': '2026-12-11T02:00:00+07:00'},
+                                 {'bucket': 'cs.wak', 'key': '-b.bak', 'size': 0, 'modified': '2026-12-11T01:00:00+07:00'}]}}}]}
+        read = lambda s, d: doc if (s, d) == ('cloud-server', '2026-12-10') else None   # noqa: E731
+
+        def rows(report, **kw):
+            name, data = ce.build(report, day, read=read, **kw)
+            self.assertTrue(data.startswith('\ufeff'.encode('utf-8')))
+            return name, list(csvmod.reader(io.StringIO(data.decode('utf-8-sig'))))
+        name, r = rows('files')
+        self.assertEqual(name, 'cloud-check-files-2026-12-10.csv')
+        self.assertEqual([x[4:8] for x in r[1:]], [['1', 'cs.wak', 'a.bak', '10'], ['2', 'cs.wak', "'-b.bak", '0']])
+        _, r = rows('buckets')
+        self.assertEqual(r[1][2:8], ['cs.wak', 'WA-TA-00', '2', '10', '10 B', '1'])
+        _, r = rows('customers')
+        row = [x for x in r if x[1] == 'WA-TA-00'][0]
+        self.assertEqual((row[3], row[7], row[8]), ('\'=HYPERLINK("x")', 'ผ่าน', 'MSSQL / Payroll'))
+        _, r = rows('daily')
+        self.assertEqual(r[1][12:15], ['2', '10', '1'])
+        _, r = rows('customer', service='cloud-server', serial='WA-TA-00')
+        self.assertEqual(r[1][-1], "1. a.bak, 2. -b.bak")
+        name, r = rows('ledger', period='month')
+        self.assertEqual(name, 'cloud-check-ledger-month-2026-12.csv')
+        self.assertEqual(ce.period_range(date(2026, 2, 10), 'month'), ('2026-02-01', '2026-02-28'))
+        for bad in (dict(report='nope'), dict(report='ledger', period='week'), dict(report='customer', serial='x y')):
+            with self.assertRaises(ce.ExportError):
+                ce.build(bad.pop('report'), day, read=read, **bad)
+
     def test_validation(self):
         for fields, words in [(dict(serial='bad serial!', company='x'), 'Serial'),
                               (dict(serial='OK-1', company=''), 'ชื่อลูกค้า'),
@@ -199,6 +238,15 @@ class CustomerWebTest(unittest.TestCase):
                 except urllib.error.HTTPError as e:
                     self.assertIn(e.code, (400, 404))
             self.assertNotIn('<b>Co</b>', page)
+            with opener.open(base + '/export.csv?report=customers&date=2026-12-10') as r:
+                self.assertEqual(r.headers['Content-Type'], 'text/csv; charset=utf-8')
+                self.assertIn('attachment; filename="cloud-check-customers-2026-12-10.csv"', r.headers['Content-Disposition'])
+                self.assertIn('H-1', r.read().decode('utf-8-sig'))
+            try:
+                opener.open(base + '/export.csv?report=nope')
+                self.fail('bad report')
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 400)
             self.assertEqual(post({**ok, 'serial': 'H-2', 'token': 'stale'})[0], 400)
             self.assertEqual(post({**ok, 'serial': 'H-3'}, origin='https://evil.example')[0], 400)
             self.assertNotIn('H-2', [r[1] for r in self.rows()])

@@ -12,6 +12,7 @@ import json
 import cloud_alerts
 import cloud_customer_detail
 import cloud_customer_web
+import cloud_export
 import cloud_file_report
 import cloud_job_web
 import cloud_settings_web
@@ -34,6 +35,7 @@ def _svg(path, extra=''):
 
 
 ICON = {
+    'download': _svg('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/>'),
     'bell': _svg('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'),
     'logo': _svg('<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 10a4 4 0 0 1 0 8z"/><path d="m9.5 13.5 2 2 3.5-3.5"/>'),
     'server': _svg('<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>'
@@ -73,7 +75,7 @@ def today_bkk():
     return datetime.now(BKK).date()
 
 
-def _navbar():
+def _navbar(day=None):
     return f'''<header class="navbar"><div class="wrap">
 <a class="logo" href="/"><span class="logo-mark">{ICON['logo']}</span><span><b>Cloud Check</b><small>ผลตรวจสำรองข้อมูลรายวัน</small></span></a>
 <nav class="navlinks" aria-label="เมนูหลัก"><a href="#overview">ภาพรวม</a>
@@ -87,6 +89,8 @@ def _navbar():
 <a href="#settings">ตั้งค่าเวลาและแจ้งเตือน<small>เวลาตรวจ · Discord · อีเมล</small></a></div></details>
 <a href="#customers">ลูกค้า</a></nav>
 {cloud_alerts.bell(today_bkk(), thai_date, ICON['bell'])}
+<details class="dropdown csv-menu"><summary class="btn btn-quiet btn-sm" aria-label="ดาวน์โหลด CSV">{ICON['download']}<span class="lbl"> CSV</span></summary>
+<div class="dropdown-menu">{cloud_export.menu(day or (today_bkk() - timedelta(days=1)), esc)}</div></details>
 <button type="button" class="btn btn-quiet btn-sm" data-print aria-label="พิมพ์รายงาน" aria-haspopup="dialog">{ICON['print']}<span class="lbl"> พิมพ์</span></button>
 <a class="btn btn-outline btn-sm" href="#manual" aria-label="ลงรายการ">{ICON['plus']}<span class="lbl"> ลงรายการ</span></a>
 </div></header>'''
@@ -274,11 +278,11 @@ FOOTER = '''<footer class="site"><div class="wrap">
 </div></footer>'''
 
 
-def page(title, body, nonce=''):
+def page(title, body, nonce='', day=None):
     return f'''<!doctype html><html lang="th"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <title>{title}</title>{STYLE}</head><body><a class="skip" href="#content">ข้ามไปที่เนื้อหา</a>
-{_navbar()}{body}{FOOTER}{script(nonce) if nonce else ''}</body></html>'''
+{_navbar(day)}{body}{FOOTER}{script(nonce) if nonce else ''}</body></html>'''
 
 
 def _customers(iso, statuses, master, notice):
@@ -321,7 +325,7 @@ def render(day, query='', nonce='', notice=None):
 {_head('ตั้งค่าเวลาตรวจและการแจ้งเตือน', 'ระบบตรวจ AWS / IDrive e2 เองตามเวลาที่กำหนด และแจ้งผลทาง Discord หรืออีเมล')}{cloud_settings_web.section(notice)}
 {_head('วันที่มีผลตรวจ', f'{HISTORY_DAYS} วันล่าสุด')}{_history(day)}</div>
 </div></main>{_print_dialog()}'''
-    return page(f'ผลตรวจ Cloud {thai_date(day)}', body, nonce).encode('utf-8')
+    return page(f'ผลตรวจ Cloud {thai_date(day)}', body, nonce, day).encode('utf-8')
 
 
 def error_page(status, title, message):
@@ -383,6 +387,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/health':
             send_page(self, 200, b'ok', 'text/plain; charset=utf-8')
             return
+        if url.path == '/export.csv':
+            self._export(parse_qs(url.query))
+            return
         if url.path == '/customer':
             self._customer(parse_qs(url.query))
             return
@@ -401,6 +408,27 @@ class Handler(BaseHTTPRequestHandler):
         notice = notice if re.fullmatch(r'[A-Za-z0-9_-]{1,20}', notice) else None
         send_page(self, 200, render(day, args.get('q', [''])[0][:100], nonce, notice), nonce=nonce)
 
+    def _export(self, args):
+        one = lambda k, d='': args.get(k, [d])[0]      # noqa: E731
+        try:
+            day = parse_day(one('date', (today_bkk() - timedelta(days=1)).isoformat()))
+        except ValueError:
+            send_error_page(self, 400, 'วันที่ไม่ถูกต้อง', 'ใช้รูปแบบ ปปปป-ดด-วว เช่น 2026-12-10')
+            return
+        try:
+            name, data = cloud_export.build(one('report'), day, one('period', 'day'), one('service'), one('serial'))
+        except cloud_export.ExportError as exc:
+            send_error_page(self, 400, 'ส่งออก CSV ไม่ได้', str(exc))
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/csv; charset=utf-8')
+        self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+        _security_headers(self)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(data)
+
     def _customer(self, args):
         service, serial = args.get('service', [''])[0], args.get('serial', [''])[0]
         if service not in dict(SERVICES) or not cloud_customer_web.SERIAL_RE.match(serial):
@@ -418,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
             send_error_page(self, 404, 'ไม่พบลูกค้า', f'ไม่มี {serial} ในแฟ้มหลักหรือผลตรวจ {cloud_customer_detail.DAYS} วันล่าสุด')
             return
         nonce = secrets.token_urlsafe(16)
-        send_page(self, 200, page(f'{esc(serial)} · รายละเอียดข้อมูลที่สำรอง', body, nonce).encode('utf-8'), nonce=nonce)
+        send_page(self, 200, page(f'{esc(serial)} · รายละเอียดข้อมูลที่สำรอง', body, nonce, day).encode('utf-8'), nonce=nonce)
 
     do_HEAD = do_GET
 

@@ -367,6 +367,11 @@ tr.empty-file td{background:var(--fail-soft);color:var(--fail)}
 .day-files[open] summary{margin-bottom:6px}
 .day-files .files-list{margin-top:4px;min-width:420px}
 @media print{.day-files .files-list{max-height:none}}
+.csv-menu>summary.btn{list-style:none}
+.csv-menu>summary.btn::after{display:none}
+.csv-menu .dropdown-menu{left:auto;right:0;min-width:260px}
+@media print{.csv-menu{display:none!important}}
+@media (max-width:560px){.csv-menu .dropdown-menu{position:fixed;top:64px;left:12px;right:12px;min-width:0}}
 .settings fieldset{grid-column:1/-1;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:var(--r-lg);padding:12px 16px 16px;margin:0;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end}
 .settings legend{font-weight:700;padding:0 6px;max-width:100%;white-space:normal}
 .settings legend small{color:var(--muted);font-weight:400}

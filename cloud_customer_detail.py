@@ -223,7 +223,7 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
 <section class="panel customer-head">{message}
 <div class="customer-title"><div><p class="eyebrow">{label} · Serial {_h(serial)}</p><h1>{_h(company) or _h(serial)}</h1>
 <p class="count">{" · ".join(_h(x) for x in (f"รหัสบัญชี {accid}" if accid else "", f"ขนาด {size}" if size else "", address) if x)}</p></div>
-<div class="customer-actions no-print">{gone}{edit}<button type="button" class="btn btn-quiet btn-sm" data-print-now>พิมพ์</button></div></div>
+<div class="customer-actions no-print">{gone}{edit}<a class="btn btn-quiet btn-sm" download href="/export.csv?{_h(urlencode({'report': 'customer', 'service': service, 'serial': serial, 'date': day.isoformat()}))}">CSV</a><button type="button" class="btn btn-quiet btn-sm" data-print-now>พิมพ์</button></div></div>
 </section>
 <div class="customer-grid">
 <section class="panel"><h2>ข้อมูลที่สำรอง</h2>{what}</section>
