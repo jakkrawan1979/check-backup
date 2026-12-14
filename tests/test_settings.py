@@ -219,6 +219,21 @@ class SettingsWebTest(unittest.TestCase):
         _, _, page = self.request('/')
         self.assertIn('name="record" value="cloud-backup">', page)
 
+    def test_checked_folder_setting(self):
+        _, _, page = self.request('/')
+        self.assertIn('name="folder_cloud-backup" maxlength="100" value="$BACKUP"', page)    # IDrive default
+        self.assertIn('name="folder_cloud-server" maxlength="100" value=""', page)
+        self.request('/settings', self.form(**{'folder_form': '1', 'folder_cloud-backup': '/data/$BACKUP/',
+                                               'folder_cloud-server': ''}), origin=self.base)
+        targets = json.loads(cloud_settings.CONFIG.read_text(encoding='utf-8'))['targets']
+        self.assertEqual((targets['cloud-backup']['folder'], targets['cloud-server']['folder']), ('data/$BACKUP', ''))
+        before = cloud_settings.CONFIG.read_text(encoding='utf-8')
+        status, _, body = self.request('/settings', self.form(**{'folder_form': '1', 'folder_cloud-backup': '../x'}),
+                                       origin=self.base)
+        self.assertEqual(status, 400)
+        self.assertIn('ใช้ไม่ได้', body)
+        self.assertEqual(cloud_settings.CONFIG.read_text(encoding='utf-8'), before)
+
     def test_rejections(self):
         before = cloud_settings.CONFIG.read_text(encoding='utf-8')
         cases = [(self.form(token='stale'), self.base, 'โหลดหน้าใหม่'),

@@ -4,6 +4,10 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **IDrive e2 checks the `$BACKUP` folder and the other files**: a Cloud-Backup customer passes only when its
+  bucket (or customer folder) has a new, non-empty file inside `$BACKUP/` **and** another one outside it; the
+  result says which part failed, e.g. `$BACKUP: ไม่พบไฟล์สำรอง`. Change the folder (or leave it empty to judge the
+  whole bucket together, as before) on the settings page: โฟลเดอร์ที่ตรวจ.
 - **Automatic deploy**: push to GitHub and the VM installs the new version by itself within 5 minutes,
   with tests, backup, rollback and a Discord / e-mail notice (`deploy/auto-deploy.sh`, see Install below).
 - **Component-sheet look**: navbar with logo, dropdown and outline button; deep-teal hero with orange CTA and a

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from urllib.parse import parse_qs, urlencode
 
+import cloud_auto_check
 import cloud_job_web
 import cloud_notify
 import cloud_settings
@@ -88,6 +89,11 @@ def section(notice=None):
         for svc in labels if svc in targets)
     recording = [labels[svc] for svc in labels
                  if svc in targets and (targets.get(svc) or {}).get('record_ledger', True) is not False]
+    folder_inputs = ''.join(
+        f'<label>{labels[svc]} '
+        f'<input name="folder_{svc}" maxlength="100" value="{_h(cloud_auto_check.check_folder_value(svc, targets[svc]))}" '
+        f'placeholder="ทั้ง bucket รวมกัน" autocomplete="off"></label>'
+        for svc in labels if isinstance(targets.get(svc), dict))
     channels = [c for c, on in (('Discord', hook_set), ('อีเมล', bool(email.get('host')))) if on]
     status = (f'<p class="settings-status"><span>ตรวจครั้งถัดไป <b>{_h(_when(nxt.isoformat()) if nxt else "-")}</b></span>'
               f'<span>ตรวจล่าสุด <b>{_h(_when(state.get("last_run")))}</b></span>'
@@ -99,6 +105,8 @@ def section(notice=None):
 <div class="times">{time_inputs}</div></fieldset>
 <fieldset class="wide-all"><legend>บันทึกผลตรวจลงรายการทุกวัน <small>(ติ๊ก = บันทึกผลอัตโนมัติลงรายการตรวจประจำวัน · ไม่ติ๊ก = ตรวจและแจ้งเตือนอย่างเดียว)</small></legend>
 <input type="hidden" name="record_form" value="1">{record_boxes or '<p class="count">ยังไม่มีบริการที่ตั้งค่าการตรวจอัตโนมัติ</p>'}</fieldset>
+<fieldset class="wide-all"><legend>โฟลเดอร์ที่ตรวจ <small>(ต้องมีไฟล์ใหม่ทั้งในโฟลเดอร์นี้และในส่วนอื่นของ bucket จึงผ่าน · เว้นว่าง = ดูทั้ง bucket รวมกัน)</small></legend>
+<input type="hidden" name="folder_form" value="1"><div class="grid3">{folder_inputs}</div></fieldset>
 <fieldset class="wide-all"><legend>ส่งแจ้งเตือนเมื่อ</legend>
 <label class="radio"><input type="radio" name="when" value="problems"{" checked" if when != "always" else ""}> มีรายการไม่ผ่าน หรือตรวจไม่ครบ</label>
 <label class="radio"><input type="radio" name="when" value="always"{" checked" if when == "always" else ""}> ทุกครั้งที่ตรวจ</label></fieldset>
@@ -165,6 +173,15 @@ def apply(data):
         password = env.get('SMTP_PASSWORD', '')
     email = cloud_settings.clean_email(one('smtp_host'), one('smtp_port'), one('smtp_security') or 'starttls',
                                        one('smtp_from'), one('smtp_to'), user, password)
+    if one('folder_form'):
+        for svc, target in (config.get('targets') or {}).items():
+            if isinstance(target, dict) and f'folder_{svc}' in data:
+                folder = one(f'folder_{svc}').strip('/')
+                try:
+                    target['folder'] = cloud_auto_check.check_folder(svc, {'folder': folder})
+                except cloud_auto_check.CheckError:
+                    raise cloud_settings.SettingsError(
+                        f'ชื่อโฟลเดอร์ "{folder}" ใช้ไม่ได้ — ใช้ได้เฉพาะ A-Z a-z 0-9 $ . _ - เว้นวรรค และ /') from None
     cloud_settings.write_env({'DISCORD_WEBHOOK_URL': hook, 'SMTP_USER': user if email else env.get('SMTP_USER', ''),
                               'SMTP_PASSWORD': password if email else env.get('SMTP_PASSWORD', '')})
     if one('record_form'):

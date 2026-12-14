@@ -209,27 +209,45 @@ class Client:
             out += [(p.findtext(f'{ns}Prefix') or '').rstrip('/') for p in root.iter(f'{ns}CommonPrefixes')]
         return [f for f in out if f]
 
-    def newest(self, bucket, prefix='', since=None):
-        """(key, size, last_modified UTC, object count, bucket, total bytes, arrivals) of the newest object, or None.
-
-        arrivals: [(bucket, key, size, last_modified)] of objects modified after `since` (newest first).
-        """
-        best, count, total, arrivals = None, 0, 0, []
+    def objects(self, bucket, prefix=''):
+        """(key, size, last_modified UTC) of every object under the prefix (folder placeholders skipped)."""
         for root, ns in self._pages(bucket, {'prefix': prefix} if prefix else {}):
             for item in root.iter(f'{ns}Contents'):
                 key = item.findtext(f'{ns}Key') or ''
                 if key.endswith('/'):
                     continue                      # folder placeholder
-                count += 1
-                moment = _parse_time(item.findtext(f'{ns}LastModified') or '')
-                size = int(item.findtext(f'{ns}Size') or 0)
-                total += size
-                if since is not None and moment > since:
-                    arrivals.append((bucket, key, size, moment))
-                if best is None or moment > best[2]:
-                    best = (key, size, moment)
-        arrivals.sort(key=lambda a: a[3], reverse=True)
-        return None if best is None else (*best, count, bucket, total, arrivals)
+                yield key, int(item.findtext(f'{ns}Size') or 0), _parse_time(item.findtext(f'{ns}LastModified') or '')
+
+    def newest(self, bucket, prefix='', since=None):
+        """(key, size, last_modified UTC, object count, bucket, total bytes, arrivals) of the newest object, or None.
+
+        arrivals: [(bucket, key, size, last_modified)] of objects modified after `since` (newest first).
+        """
+        return summarize(bucket, self.objects(bucket, prefix), since)
+
+
+def summarize(bucket, items, since=None):
+    """newest() for a list of (key, size, last_modified) of one bucket."""
+    best, count, total, arrivals = None, 0, 0, []
+    for key, size, moment in items:
+        count += 1
+        total += size
+        if since is not None and moment > since:
+            arrivals.append((bucket, key, size, moment))
+        if best is None or moment > best[2]:
+            best = (key, size, moment)
+    arrivals.sort(key=lambda a: a[3], reverse=True)
+    return None if best is None else (*best, count, bucket, total, arrivals)
+
+
+def merge(hits):
+    """One result from several newest() results (several buckets/folders of one customer), or None."""
+    hits = [h for h in hits if h]
+    if not hits:
+        return None
+    best = max(hits, key=lambda h: h[2])
+    arrivals = sorted((a for h in hits for a in h[6]), key=lambda a: a[3], reverse=True)
+    return (*best[:3], sum(h[3] for h in hits), best[4], sum(h[5] for h in hits), arrivals)
 
 
 def serial_pattern(serial):
@@ -367,6 +385,30 @@ def locate(client, buckets, customers, mapping):
     return where, [b for b in buckets if b not in used]
 
 
+DEFAULT_FOLDER = {'cloud-backup': '$BACKUP'}   # IDrive e2: only the files inside the $BACKUP folder count
+FOLDER_RE = re.compile(r'^[A-Za-z0-9$._ -]+(/[A-Za-z0-9$._ -]+)*$')
+
+
+def check_folder(service, target):
+    """The folder inside each customer's bucket (or customer folder) whose files are checked; '' = everything."""
+    folder = str(target.get('folder', DEFAULT_FOLDER.get(service, '')) or '').strip().strip('/')
+    if folder and (not FOLDER_RE.fullmatch(folder) or '..' in folder.split('/')):
+        raise CheckError(f'ชื่อโฟลเดอร์ที่ตรวจไม่ถูกต้อง: {folder}')
+    return folder
+
+
+def check_folder_value(service, target):
+    """The folder as configured (for the settings page), without validating it."""
+    return str(target.get('folder', DEFAULT_FOLDER.get(service, '')) or '').strip().strip('/')
+
+
+def inside(prefix, folder):
+    """prefix ('' or 'customer/') plus the checked folder, unless the prefix already ends with it."""
+    if not folder or prefix.rstrip('/').endswith(folder):
+        return prefix
+    return prefix + folder + '/'
+
+
 def check_service(service, target, db_path, now, environ=os.environ, opener=None, max_age_hours=26):
     """Check every customer of one service. Returns (rows, details, error, unmatched buckets)."""
     access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
@@ -385,6 +427,10 @@ def check_service(service, target, db_path, now, environ=os.environ, opener=None
         buckets = client.list_buckets()
     except CheckError as exc:
         return [], {}, f'อ่านรายชื่อ bucket ไม่ได้ — {exc}', []
+    try:
+        folder = check_folder(service, target)
+    except CheckError as exc:
+        return [], {}, str(exc), []
     where, unmatched = locate(client, buckets, customers, target.get('buckets') or {})
     rows, details, errors = [], {}, 0
     for serial, company in customers:
@@ -392,27 +438,38 @@ def check_service(service, target, db_path, now, environ=os.environ, opener=None
             rows.append((serial, company, 'fail', 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'))
             details[serial] = None
             continue
-        found, problem, arrivals = None, None, []
-        for bucket, folder in where[serial]:
+        inner_hits, outer_hits, problem, split = [], [], None, False
+        for bucket, prefix in where[serial]:
+            inner = inside(prefix, folder)
             try:
-                hit = client.newest(bucket, folder, since=now - ARRIVAL_WINDOW)
+                items = list(client.objects(bucket, prefix))
             except CheckError as exc:
                 problem = f'ตรวจไม่ได้ ({bucket}): {exc}'
                 continue
-            if hit:
-                arrivals += hit[6]
-            if hit and (found is None or hit[2] > found[2]):
-                found = hit
-        if found is not None:
-            arrivals.sort(key=lambda a: a[3], reverse=True)
-            found = (*found[:6], arrivals)
+            since = now - ARRIVAL_WINDOW
+            if inner == prefix:              # whole bucket/folder, or the mapping already points into the folder
+                inner_hits.append(summarize(bucket, items, since))
+            else:
+                split = True
+                inner_hits.append(summarize(bucket, [i for i in items if i[0].startswith(inner)], since))
+                outer_hits.append(summarize(bucket, [i for i in items if not i[0].startswith(inner)], since))
+        found = merge(inner_hits + outer_hits)
+        places = ', '.join(b + ('/' + f if f else '') for b, f in where[serial])
         if found is None and problem:
             status, text = 'fail', problem
             errors += 1
+        elif split:
+            parts = [(f'{folder}', merge(inner_hits)), ('ไฟล์อื่น', merge(outer_hits))]
+            judged = [(name, *judge(hit, now, max_age_hours)) for name, hit in parts]
+            bad = [(name, t) for name, st, t in judged if st != 'pass']
+            status = 'fail' if bad else 'pass'
+            text = ' | '.join(f'{name}: {t}' for name, t in (bad or [(n, t) for n, _, t in judged]))
+            if found is None:
+                text += f' ({places})'
         else:
             status, text = judge(found, now, max_age_hours)
             if found is None:
-                text += ' (' + ', '.join(b + ('/' + f if f else '') for b, f in where[serial]) + ')'
+                text += f' ({places})'
         rows.append((serial, company, status, text))
         details[serial] = found
     error = None
