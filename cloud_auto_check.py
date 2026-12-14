@@ -540,6 +540,47 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
     return status_code
 
 
+def show_files(config, db_path, serial, environ=os.environ, opener=None, out=sys.stdout, now=None, limit=25):
+    """Print what the check sees for one customer: where it looked, and the newest files with their sizes."""
+    now = now or datetime.now(timezone.utc)
+    shown = False
+    for service in SERVICES:
+        target = (config.get('targets') or {}).get(service)
+        if not target:
+            continue
+        access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
+        try:
+            customers = [c for c in master_list(db_path, service) if c[0] == serial]
+        except (CheckError, sqlite3.Error):
+            continue
+        if not customers or not access or not secret:
+            continue
+        shown = True
+        token = environ.get(target['session_token_env']) if target.get('session_token_env') else None
+        client = Client(target['endpoint'], target['region'], access, secret, target.get('url_style', 'virtual'),
+                        opener, token)
+        folder = check_folder(service, target)
+        where, _ = locate(client, client.list_buckets(), customers, target.get('buckets') or {})
+        print(f'{service}: {serial} {customers[0][1]}', file=out)
+        if not where[serial]:
+            print('  ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้', file=out)
+        for bucket, prefix in where[serial]:
+            items = list(client.objects(bucket, prefix, folders=True))
+            inner = inside(prefix, folder)
+            used = inner != prefix and any(k.startswith(inner) for k, _, _ in items)
+            files = [i for i in items if not i[0].endswith('/') and (not used or i[0].startswith(inner))]
+            day = [i for i in files if i[2] > now - ARRIVAL_WINDOW]
+            print(f'  {bucket}/{prefix}  ตรวจ: {(bucket + "/" + inner) if used else "ทั้ง bucket/โฟลเดอร์"}', file=out)
+            print(f'  ทั้งหมด {len(files):,} ไฟล์ {human_size(sum(i[1] for i in files))} · '
+                  f'24 ชม.ล่าสุด {len(day):,} ไฟล์ {human_size(sum(i[1] for i in day))}', file=out)
+            for key, size, moment in sorted(files, key=lambda i: i[2], reverse=True)[:limit]:
+                print(f'    {moment.astimezone(BKK):%Y-%m-%d %H:%M}  {human_size(size):>10}  {key}', file=out)
+    if not shown:
+        print(f'ไม่พบลูกค้า {serial} ในแฟ้มหลัก หรือยังไม่มีคีย์', file=out)
+        return 1
+    return 0
+
+
 def test_notify(config, environ=os.environ, out=sys.stdout):
     """Send a sample message to every configured channel (no storage is checked)."""
     settings = config.get('notify') or {}
@@ -563,10 +604,17 @@ def main(argv=None):
     parser.add_argument('--test-notify', action='store_true', help='send a test message to Discord / e-mail and exit')
     parser.add_argument('--scheduled', action='store_true',
                         help='run only if one of the times in "schedule" has come (the timer calls this every 5 minutes)')
+    parser.add_argument('--files', metavar='SERIAL', help='list the files the check sees for one customer and exit')
     args = parser.parse_args(argv)
     raw = json.loads(Path(args.config).read_text(encoding='utf-8'))
     if args.test_notify:
         return test_notify(raw)
+    if args.files:
+        try:
+            return show_files(load_config(args.config), args.db, args.files.strip())
+        except CheckError as exc:
+            print(f'ตรวจไม่ได้: {exc}', file=sys.stderr)
+            return 2
     keys = []
     if args.scheduled:
         now = datetime.now(timezone.utc)

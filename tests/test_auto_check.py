@@ -228,6 +228,22 @@ class AutoCheckTest(unittest.TestCase):
         self.assertNotIn('$BACKUP', rows['12-3461']['detail'])
         self.assertEqual(rows['ODD-1']['detail'], '70 B · 2026-12-11 06:00 · odd-name · $BACKUP')
 
+    def test_show_files_lists_what_the_check_sees(self):
+        BUCKETS['bk-12-3456-daily']['$BACKUP/db 1.bak'] = (300, NOW - timedelta(hours=6))
+        try:
+            del self.config['targets']['cloud-backup']['folder']
+            out = io.StringIO()
+            code = cac.show_files(self.config, self.db, '12-3456', environ=self.env, out=out, now=NOW)
+        finally:
+            BUCKETS['bk-12-3456-daily'].pop('$BACKUP/db 1.bak')
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn('ตรวจ: bk-12-3456-daily/$BACKUP/', text)
+        self.assertIn('ทั้งหมด 1 ไฟล์ 300 B', text)
+        self.assertIn('2026-12-11 01:00       300 B  $BACKUP/db 1.bak', text)
+        self.assertNotIn('db-new.bak', text)
+        self.assertEqual(cac.show_files(self.config, self.db, 'NOPE', environ=self.env, out=io.StringIO()), 1)
+
     def test_check_folder_setting(self):
         self.assertEqual(cac.check_folder('cloud-backup', {}), '$BACKUP')
         self.assertEqual(cac.check_folder('cloud-server', {}), '')
