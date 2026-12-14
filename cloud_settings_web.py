@@ -92,7 +92,7 @@ def section(notice=None):
     folder_inputs = ''.join(
         f'<label>{labels[svc]} '
         f'<input name="folder_{svc}" maxlength="100" value="{_h(cloud_auto_check.check_folder_value(svc, targets[svc]))}" '
-        f'placeholder="ทั้ง bucket รวมกัน" autocomplete="off"></label>'
+        f'placeholder="ทั้ง bucket" autocomplete="off"></label>'
         for svc in labels if isinstance(targets.get(svc), dict))
     channels = [c for c, on in (('Discord', hook_set), ('อีเมล', bool(email.get('host')))) if on]
     status = (f'<p class="settings-status"><span>ตรวจครั้งถัดไป <b>{_h(_when(nxt.isoformat()) if nxt else "-")}</b></span>'
@@ -105,7 +105,7 @@ def section(notice=None):
 <div class="times">{time_inputs}</div></fieldset>
 <fieldset class="wide-all"><legend>บันทึกผลตรวจลงรายการทุกวัน <small>(ติ๊ก = บันทึกผลอัตโนมัติลงรายการตรวจประจำวัน · ไม่ติ๊ก = ตรวจและแจ้งเตือนอย่างเดียว)</small></legend>
 <input type="hidden" name="record_form" value="1">{record_boxes or '<p class="count">ยังไม่มีบริการที่ตั้งค่าการตรวจอัตโนมัติ</p>'}</fieldset>
-<fieldset class="wide-all"><legend>โฟลเดอร์ที่ตรวจ <small>(ต้องมีไฟล์ใหม่ทั้งในโฟลเดอร์นี้และในส่วนอื่นของ bucket จึงผ่าน · เว้นว่าง = ดูทั้ง bucket รวมกัน)</small></legend>
+<fieldset class="wide-all"><legend>โฟลเดอร์ที่ตรวจ <small>(bucket ที่มีโฟลเดอร์นี้ ตรวจเฉพาะไฟล์ในโฟลเดอร์นี้ · bucket ที่ไม่มี ตรวจทั้ง bucket เหมือนเดิม · เว้นว่าง = ตรวจทั้ง bucket ทุกราย)</small></legend>
 <input type="hidden" name="folder_form" value="1"><div class="grid3">{folder_inputs}</div></fieldset>
 <fieldset class="wide-all"><legend>ส่งแจ้งเตือนเมื่อ</legend>
 <label class="radio"><input type="radio" name="when" value="problems"{" checked" if when != "always" else ""}> มีรายการไม่ผ่าน หรือตรวจไม่ครบ</label>

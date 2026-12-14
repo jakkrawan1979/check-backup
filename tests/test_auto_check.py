@@ -195,9 +195,10 @@ class AutoCheckTest(unittest.TestCase):
         self.assertIn('bucket ที่ไม่ตรงกับลูกค้าใด (2): unrelated-1, logs-123456789', out)
         self.assertIn('✗ 12-3462', out)
 
-    def test_idrive_needs_new_files_in_backup_folder_and_elsewhere(self):
+    def test_idrive_checks_backup_folder_where_there_is_one(self):
         extra = {'bk-12-3456-daily': {'$BACKUP/db 1.bak': (300, NOW - timedelta(hours=6))},
                  'shared-backups': {'12-3459/$BACKUP/x.bak': (50, NOW - timedelta(days=5))},
+                 'cloud123457': {'$BACKUP/': (0, NOW - timedelta(days=9))},          # empty folder (placeholder)
                  'odd-name': {'sub/$BACKUP/y.bak': (70, NOW - timedelta(hours=1))}}
         for bucket, items in extra.items():
             BUCKETS[bucket].update(items)
@@ -209,22 +210,23 @@ class AutoCheckTest(unittest.TestCase):
             for bucket, items in extra.items():
                 for key in items:
                     BUCKETS[bucket].pop(key)
-        # both parts new: pass; detail shows each part; the file report covers every file
+        # has $BACKUP: only its files count (the newer db-new.bak outside is ignored)
         self.assertEqual(rows['12-3456']['status'], 'pass')
-        self.assertEqual(rows['12-3456']['detail'],
-                         '$BACKUP: 300 B · 2026-12-11 01:00 · bk-12-3456-daily | '
-                         'ไฟล์อื่น: 5.0 MB · 2026-12-11 02:00 · bk-12-3456-daily')
+        self.assertEqual(rows['12-3456']['detail'], '300 B · 2026-12-11 01:00 · bk-12-3456-daily · $BACKUP')
         backup = rows['12-3456']['backup']
-        self.assertEqual((backup['key'], backup['files'], backup['new']['files']), ('db-new.bak', 3, 2))
-        # $BACKUP old, other files new: fail and say which part
+        self.assertEqual((backup['key'], backup['files'], backup['new']['files']), ('$BACKUP/db 1.bak', 1, 1))
+        # customer folder with an old $BACKUP: fail, although other files there are new
         self.assertEqual(rows['12-3459']['status'], 'fail')
-        self.assertTrue(rows['12-3459']['reason'].startswith('$BACKUP: ไฟล์ล่าสุดเก่ากว่า 5 วัน'))
-        self.assertNotIn('ไฟล์อื่น', rows['12-3459']['reason'])
-        # no $BACKUP folder at all
-        self.assertEqual(rows['12-3460']['reason'], '$BACKUP: ไม่พบไฟล์สำรอง')
-        self.assertEqual(rows['ODD-1']['status'], 'pass')                 # manual mapping folder + $BACKUP
-        # nothing at all: where it looked
-        self.assertIn('ไม่พบไฟล์สำรอง', rows['12-3457']['reason'] + rows['D-1000']['reason'])
+        self.assertTrue(rows['12-3459']['reason'].startswith('ไฟล์ล่าสุดเก่ากว่า 5 วัน'))
+        self.assertTrue(rows['12-3459']['reason'].endswith('· $BACKUP'))
+        # empty $BACKUP folder: nothing to pass with
+        self.assertEqual(rows['12-3457']['status'], 'fail')
+        self.assertIn('ไม่พบไฟล์สำรอง', rows['12-3457']['reason'])
+        # no $BACKUP folder: checked as before (whole bucket / folder)
+        self.assertEqual(rows['12-3460']['status'], 'pass')
+        self.assertEqual(rows['12-3461']['status'], 'pass')
+        self.assertNotIn('$BACKUP', rows['12-3461']['detail'])
+        self.assertEqual(rows['ODD-1']['detail'], '70 B · 2026-12-11 06:00 · odd-name · $BACKUP')
 
     def test_check_folder_setting(self):
         self.assertEqual(cac.check_folder('cloud-backup', {}), '$BACKUP')

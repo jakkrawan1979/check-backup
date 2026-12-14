@@ -34,5 +34,5 @@
     }
   },
   "_notify_help": "Discord: put the webhook URL in auto-check.env as DISCORD_WEBHOOK_URL. E-mail: add \"email\": {\"host\",\"port\",\"security\",\"from\",\"to\":[...],\"user_env\":\"SMTP_USER\",\"password_env\":\"SMTP_PASSWORD\"}. setup-auto-check.sh asks for all of this.",
-  "_folder_help": "targets.<service>.folder: a customer passes only when there are new files both inside this folder (of its bucket or customer folder) and elsewhere in it. \"\" = the whole bucket together. IDrive e2 defaults to $BACKUP."
+  "_folder_help": "targets.<service>.folder: where a customer's bucket (or customer folder) has this folder, only the files inside it are checked; elsewhere the whole bucket is checked as before. \"\" = always the whole bucket. IDrive e2 defaults to $BACKUP."
 }

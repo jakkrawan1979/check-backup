@@ -209,12 +209,15 @@ class Client:
             out += [(p.findtext(f'{ns}Prefix') or '').rstrip('/') for p in root.iter(f'{ns}CommonPrefixes')]
         return [f for f in out if f]
 
-    def objects(self, bucket, prefix=''):
-        """(key, size, last_modified UTC) of every object under the prefix (folder placeholders skipped)."""
+    def objects(self, bucket, prefix='', folders=False):
+        """(key, size, last_modified UTC) of every object under the prefix.
+
+        Folder placeholders (keys ending in /) are skipped unless ``folders`` is true.
+        """
         for root, ns in self._pages(bucket, {'prefix': prefix} if prefix else {}):
             for item in root.iter(f'{ns}Contents'):
                 key = item.findtext(f'{ns}Key') or ''
-                if key.endswith('/'):
+                if key.endswith('/') and not folders:
                     continue                      # folder placeholder
                 yield key, int(item.findtext(f'{ns}Size') or 0), _parse_time(item.findtext(f'{ns}LastModified') or '')
 
@@ -438,38 +441,28 @@ def check_service(service, target, db_path, now, environ=os.environ, opener=None
             rows.append((serial, company, 'fail', 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'))
             details[serial] = None
             continue
-        inner_hits, outer_hits, problem, split = [], [], None, False
+        hits, problem, in_folder = [], None, False
         for bucket, prefix in where[serial]:
             inner = inside(prefix, folder)
             try:
-                items = list(client.objects(bucket, prefix))
+                items = list(client.objects(bucket, prefix, folders=True))
             except CheckError as exc:
                 problem = f'ตรวจไม่ได้ ({bucket}): {exc}'
                 continue
-            since = now - ARRIVAL_WINDOW
-            if inner == prefix:              # whole bucket/folder, or the mapping already points into the folder
-                inner_hits.append(summarize(bucket, items, since))
-            else:
-                split = True
-                inner_hits.append(summarize(bucket, [i for i in items if i[0].startswith(inner)], since))
-                outer_hits.append(summarize(bucket, [i for i in items if not i[0].startswith(inner)], since))
-        found = merge(inner_hits + outer_hits)
-        places = ', '.join(b + ('/' + f if f else '') for b, f in where[serial])
+            if inner != prefix and any(k.startswith(inner) for k, _, _ in items):
+                items = [i for i in items if i[0].startswith(inner)]     # has the folder: only its files count
+                in_folder = True
+            hits.append(summarize(bucket, [i for i in items if not i[0].endswith('/')], now - ARRIVAL_WINDOW))
+        found = merge(hits)
         if found is None and problem:
             status, text = 'fail', problem
             errors += 1
-        elif split:
-            parts = [(f'{folder}', merge(inner_hits)), ('ไฟล์อื่น', merge(outer_hits))]
-            judged = [(name, *judge(hit, now, max_age_hours)) for name, hit in parts]
-            bad = [(name, t) for name, st, t in judged if st != 'pass']
-            status = 'fail' if bad else 'pass'
-            text = ' | '.join(f'{name}: {t}' for name, t in (bad or [(n, t) for n, _, t in judged]))
-            if found is None:
-                text += f' ({places})'
         else:
             status, text = judge(found, now, max_age_hours)
+            if in_folder:
+                text += f' · {folder}'
             if found is None:
-                text += f' ({places})'
+                text += ' (' + ', '.join(b + ('/' + f if f else '') for b, f in where[serial]) + ')'
         rows.append((serial, company, status, text))
         details[serial] = found
     error = None
