@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Automatic deploy: the VM installs every new commit of the GitHub branch by itself.
 #
-#   bash auto-deploy.sh setup    (as root, once) asks for a read-only GitHub token and installs the timer
+#   bash auto-deploy.sh setup    (as root, once) installs the timer; asks for a GitHub token only if needed
 #   bash auto-deploy.sh status   deployed version, next look, recent log
 #   bash auto-deploy.sh now      look for a new version right away
 #   bash auto-deploy.sh pause    stop deploying automatically (resume turns it back on)
@@ -17,17 +17,18 @@
 #   A commit that failed is not tried again; the next commit is. Nothing happens while the backup check runs.
 #   Only the 15 newest backups/<timestamp> folders are kept (KEEP_BACKUPS).
 #
-# The token: a fine-grained GitHub token for this repository only, Contents: Read-only, with an expiry date.
-# It is stored in ~OWNER/.config/cloud-check/github-token (mode 600) and is only ever sent to api.github.com.
+# The token (only while the repository is private; a public repository needs none): a fine-grained GitHub
+# token for this repository only, Contents: Read-only, with an expiry date. It is stored in
+# ~OWNER/.config/cloud-check/github-token (mode 600) and is only ever sent to api.github.com.
 # Anyone who can push to $BRANCH can change what runs on the VM: protect the branch on GitHub
 # (block force pushes and deletions) and keep the push rights to people you trust.
 #
 # Settings: APP_DIR (default $HOME/cloud-check, else /home/deploy/cloud-check), BRANCH, KEEP_BACKUPS (15),
-#           GITHUB_TOKEN (setup only: use this token instead of asking).
+#           GITHUB_TOKEN (setup only: use this token instead of asking; NO_TOKEN=1: public repository, no token).
 set -euo pipefail
 
 REPO=jakkrawan1979/check-backup
-BRANCH=${BRANCH:-claude/sweet-maxwell-ut8jh4}
+BRANCH=${BRANCH:-main}
 UNIT=cloud-check-deploy
 KEEP_BACKUPS=${KEEP_BACKUPS:-15}
 if [ -z "${APP_DIR:-}" ]; then
@@ -60,11 +61,15 @@ UNIT_DIR=$HOME_DIR/.config/systemd/user
 
 valid_token() { [[ $1 =~ ^[A-Za-z0-9_]{20,255}$ ]]; }
 
-# api PATH ACCEPT: GitHub API of this repository; the token goes to curl on stdin, never on the command line.
+# api PATH ACCEPT: GitHub API of this repository; the token (if any) goes to curl on stdin, never on the
+# command line. Without a token file the repository must be public (60 requests an hour is plenty).
 api() {
-  local token; token=$(cat "$TOKEN_FILE")
-  valid_token "$token" || { echo "token file $TOKEN_FILE is empty or damaged" >&2; return 1; }
-  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+  local token=
+  if [ -e "$TOKEN_FILE" ]; then
+    token=$(cat "$TOKEN_FILE")
+    valid_token "$token" || { echo "token file $TOKEN_FILE is empty or damaged" >&2; return 1; }
+  fi
+  { [ -z "$token" ] || printf 'header = "Authorization: Bearer %s"\n' "$token"; } |
     curl -fsSL -K - --max-time 300 -H "Accept: $2" -H 'X-GitHub-Api-Version: 2022-11-28' \
       "https://api.github.com/repos/$REPO$1"
 }
@@ -97,14 +102,13 @@ run() {
   [ "$(id -un)" = "$OWNER" ] || die "'run' is for $OWNER (the timer); as root use: bash auto-deploy.sh now"
   exec 9>"$APP_DIR/.deploy.lock"
   flock -n 9 || { echo "another deploy is running"; exit 0; }
-  [ -r "$TOKEN_FILE" ] || die "no token file $TOKEN_FILE; run: bash auto-deploy.sh setup (as root)"
   if systemctl --user is-active --quiet cloud-check-auto.service 2>/dev/null; then
     echo "the backup check is running; trying again next round"; exit 0
   fi
 
   local sha short subject top work
   sha=$(api "/commits/$BRANCH" application/vnd.github.sha) ||
-    { report_error "ถาม GitHub ไม่ได้ (token หมดอายุ / ไม่มีสิทธิ์ / เน็ตขัดข้อง)"; exit 1; }
+    { report_error "ถาม GitHub ไม่ได้ (เน็ตขัดข้อง / repo เป็น private แต่ token หมดอายุหรือไม่มีสิทธิ์)"; exit 1; }
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || { report_error "GitHub ตอบเลข commit ไม่ถูกต้อง"; exit 1; }
   if [ "$sha" = "$(cat "$DEPLOYED" 2>/dev/null)" ]; then rm -f "$LAST_ERROR"; echo "up to date (${sha:0:7})"; exit 0; fi
   if [ "$sha" = "$(cat "$FAILED" 2>/dev/null)" ]; then echo "${sha:0:7} failed before; waiting for a newer commit"; exit 0; fi
@@ -118,7 +122,8 @@ run() {
     report_error "ดาวน์โหลดเวอร์ชัน $short ไม่ได้"; exit 1
   fi
   top=$(tar -tzf "$work/src.tgz" 2>/dev/null | head -1 || true)
-  [[ $top == *-"$sha"/ ]] || { report_error "ไฟล์ที่ดาวน์โหลดไม่ใช่เวอร์ชัน $short"; exit 1; }
+  top=${top%/}; top=${top##*-}            # GitHub names the folder <owner>-<repo>-<full or short commit id>/
+  [ "${#top}" -ge 7 ] && [[ $sha == "$top"* ]] || { report_error "ไฟล์ที่ดาวน์โหลดไม่ใช่เวอร์ชัน $short"; exit 1; }
   mkdir "$work/src" && tar -xzf "$work/src.tgz" -C "$work/src" --strip-components=1
 
   if APP_DIR="$APP_DIR" BRANCH="$BRANCH" SOURCE_DIR="$work/src" SKIP_AUTO_CHECK=1 \
@@ -170,25 +175,34 @@ setup() {
   user_systemctl cat cloud-check-web >/dev/null 2>&1 ||
     die "cloud-check-web is not a systemd user service of $OWNER; automatic deploy needs it to be"
 
-  local token=${GITHUB_TOKEN:-} old=
+  local token=${GITHUB_TOKEN:-} old= public=0
   [ -r "$TOKEN_FILE" ] && old=$(cat "$TOKEN_FILE")
-  if [ -z "$token" ]; then
-    { exec 3</dev/tty; } 2>/dev/null || die "no terminal: export GITHUB_TOKEN first"
-    echo "GitHub token: fine-grained, repository check-backup only, Contents: Read-only (ไม่แสดงขณะพิมพ์)"
+  # A public repository needs no token: ask only when GitHub refuses an anonymous request.
+  if [ "${NO_TOKEN:-0}" = 1 ] ||
+     { [ -z "$token" ] && curl -fsS -o /dev/null --max-time 30 "https://api.github.com/repos/$REPO/commits/$BRANCH"; }; then
+    public=1; token=
+  elif [ -z "$token" ]; then
+    { exec 3</dev/tty; } 2>/dev/null || die "the repository is private and there is no terminal: export GITHUB_TOKEN first"
+    echo "The repository is private. GitHub token: fine-grained, repository check-backup only, Contents: Read-only (ไม่แสดงขณะพิมพ์)"
     [ -n "$old" ] && echo "(กด Enter = ใช้ token เดิม)"
     read -r -s -u 3 -p "  token: " token; echo; exec 3<&-
     [ -n "$token" ] || token=$old
   fi
-  valid_token "$token" || die "that does not look like a GitHub token"
 
-  as_owner mkdir -p "$(dirname "$TOKEN_FILE")"
-  chmod 700 "$(dirname "$TOKEN_FILE")"
-  printf '%s\n' "$token" | as_owner sh -c "umask 077; cat > '$TOKEN_FILE.tmp' && mv '$TOKEN_FILE.tmp' '$TOKEN_FILE'"
+  if [ "$public" = 1 ]; then
+    rm -f "$TOKEN_FILE"
+    say "Public repository: no token needed (any stored token was removed)"
+  else
+    valid_token "$token" || die "that does not look like a GitHub token"
+    as_owner mkdir -p "$(dirname "$TOKEN_FILE")"
+    chmod 700 "$(dirname "$TOKEN_FILE")"
+    printf '%s\n' "$token" | as_owner sh -c "umask 077; cat > '$TOKEN_FILE.tmp' && mv '$TOKEN_FILE.tmp' '$TOKEN_FILE'"
+  fi
   unset token GITHUB_TOKEN
   local head
   head=$(api "/commits/$BRANCH" application/vnd.github.sha) ||
-    die "the token cannot read $REPO branch $BRANCH (check repository access, Contents: Read-only, expiry)"
-  say "Token works; newest commit on $BRANCH is ${head:0:7}"
+    die "cannot read $REPO branch $BRANCH (private repository: check the token's repository access, Contents: Read-only, expiry)"
+  say "GitHub works; newest commit on $BRANCH is ${head:0:7}"
 
   cat "${BASH_SOURCE[0]}" | as_owner sh -c "cat > '$SELF.new' && chmod 755 '$SELF.new' && mv -f '$SELF.new' '$SELF'"
   as_owner mkdir -p "$UNIT_DIR"
@@ -232,7 +246,7 @@ remove() {
   user_systemctl disable --now "$UNIT.timer" 2>/dev/null || true
   rm -f "$UNIT_DIR/$UNIT.timer" "$UNIT_DIR/$UNIT.service" "$TOKEN_FILE" "$FAILED" "$LAST_ERROR" "$APP_DIR/.deploy.lock"
   user_systemctl daemon-reload || true
-  say "Automatic deploy removed (token file deleted; also revoke the token on GitHub). The app keeps running."
+  say "Automatic deploy removed (token file deleted, if any; revoke that token on GitHub). The app keeps running."
 }
 
 case ${1:-} in

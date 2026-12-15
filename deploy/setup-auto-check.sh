@@ -28,7 +28,7 @@ if [ -z "${APP_DIR:-}" ]; then
   [ -d "$APP_DIR" ] || APP_DIR=/home/deploy/cloud-check
 fi
 AT=${AT:-06:15}
-BRANCH=${BRANCH:-claude/sweet-maxwell-ut8jh4}
+BRANCH=${BRANCH:-main}
 UNIT=cloud-check-auto
 
 say() { printf '\n==> %s\n' "$*"; }

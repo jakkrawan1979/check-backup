@@ -18,14 +18,15 @@
 # Settings (environment variables)
 #   APP_DIR     folder the app runs from    (default: $HOME/cloud-check, else /home/deploy/cloud-check)
 #   SERVICE     systemd unit name           (default: cloud-check-web)
-#   BRANCH      git branch to install       (default: claude/sweet-maxwell-ut8jh4)
+#   BRANCH      git branch to install       (default: main)
 #   REF         exact commit id to install instead of the branch head (avoids any download cache)
 #   PORT        port the app listens on     (default: 9187)
 #   SOURCE_DIR  install from this local folder instead of downloading from GitHub
 #   NO_RESTART  set to 1 to only copy files (no restart / health check)
 #   SKIP_AUTO_CHECK  set to 1 to skip the automatic-check setup (AWS / IDrive e2 keys) at the end
-#   GITHUB_TOKEN  read-only token for a private repository (fine-grained, this repo only, Contents: Read-only).
-#               Enter it with:  read -rs GITHUB_TOKEN && export GITHUB_TOKEN   (not echoed, not in history)
+#   GITHUB_TOKEN  only if the repository is private: read-only token (fine-grained, this repo only, Contents:
+#               Read-only). Enter it with: read -rs GITHUB_TOKEN && export GITHUB_TOKEN (not echoed, not in history).
+#               A refused token falls back to the public download.
 set -euo pipefail
 
 if [ -z "${APP_DIR:-}" ]; then
@@ -33,7 +34,7 @@ if [ -z "${APP_DIR:-}" ]; then
   [ -d "$APP_DIR" ] || APP_DIR=/home/deploy/cloud-check
 fi
 SERVICE=${SERVICE:-cloud-check-web}
-BRANCH=${BRANCH:-claude/sweet-maxwell-ut8jh4}
+BRANCH=${BRANCH:-main}
 PORT=${PORT:-9187}
 REPO=jakkrawan1979/check-backup
 FILES=(cloud_check_web.py cloud_check_style.py cloud_check_ui.py cloud_job_web.py cloud_job_import.py cloud_customer_import.py cloud_stats.py cloud_check_history.py cloud_auto_check.py cloud_notify.py cloud_settings.py cloud_settings_web.py cloud_alerts.py cloud_customer_web.py cloud_customer_detail.py cloud_file_report.py cloud_export.py cloud_followup.py)
@@ -117,18 +118,23 @@ if [ -n "${SOURCE_DIR:-}" ]; then
   SRC=$SOURCE_DIR
 else
   say "Downloading $REPO (${REF:-$BRANCH})"
+  got=0
   if [ -n "${GITHUB_TOKEN:-}" ]; then
     # private repository: GitHub API tarball; the token goes to curl on stdin, never on the command line
     command -v curl >/dev/null || die "curl is required with GITHUB_TOKEN"
-    printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" |
-      curl -fsSL -K - -H 'Accept: application/vnd.github+json' \
-        "https://api.github.com/repos/$REPO/tarball/${REF:-$BRANCH}" -o "$WORK/src.tgz" ||
-      die "download failed: check that GITHUB_TOKEN can read $REPO (Contents: Read-only) and has not expired"
-  else
+    if printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" |
+         curl -fsSL -K - -H 'Accept: application/vnd.github+json' \
+           "https://api.github.com/repos/$REPO/tarball/${REF:-$BRANCH}" -o "$WORK/src.tgz"; then
+      got=1
+    else
+      echo "WARNING: GITHUB_TOKEN was refused (expired, wrong repository or mistyped); trying without it"
+    fi
+  fi
+  if [ "$got" = 0 ]; then
     url="https://codeload.github.com/$REPO/tar.gz/${REF:-refs/heads/$BRANCH}"
     if command -v curl >/dev/null; then curl -fsSL "$url" -o "$WORK/src.tgz" ||
-      die "download failed (a private repository needs GITHUB_TOKEN, see the top of this file)"
-    else wget -qO "$WORK/src.tgz" "$url"; fi
+      die "download failed (if the repository is private, set a GITHUB_TOKEN that can read it, see the top of this file)"
+    else wget -qO "$WORK/src.tgz" "$url" || die "download failed"; fi
   fi
   mkdir "$WORK/src" && tar -xzf "$WORK/src.tgz" -C "$WORK/src" --strip-components=1
   SRC=$WORK/src

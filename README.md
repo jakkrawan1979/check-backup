@@ -161,14 +161,14 @@ region (and the e2 endpoint), **Access Key ID**, **Secret Access Key** and an op
 06:15 Asia/Bangkok, catches up after downtime) and does a dry run.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/main/deploy/install.sh -o install.sh
 bash install.sh
 ```
 
 To change keys later without reinstalling:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/setup-auto-check.sh -o setup-auto-check.sh
+curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/main/deploy/setup-auto-check.sh -o setup-auto-check.sh
 bash setup-auto-check.sh
 ```
 
@@ -218,46 +218,40 @@ Open http://127.0.0.1:9187/ . Demo customers are invented.
    `systemctl --user daemon-reload && systemctl --user restart cloud-check-web`.
 
 ## Install / update on the VM
-Run on the VM as root or as the app user (e.g. `deploy`). It first finds the service (a `systemd --user` service of the folder owner, or a system service) and stops without changing anything if it cannot; then it downloads this branch, runs the tests, backs up the
+The repository is **public** and the deploy branch is **`main`**. Run on the VM as root or as the app user
+(e.g. `deploy`). It first finds the service (a `systemd --user` service of the folder owner, or a system service)
+and stops without changing anything if it cannot; then it downloads the commit, runs the tests, backs up the
 current `.py` files and `jobs.sqlite3` to `~/cloud-check/backups/<time>/`, installs, restarts the
 `cloud-check-web` user service, checks `/health`, and rolls back automatically if the check fails.
-`jobs.sqlite3` and the history folder are never modified.
+`jobs.sqlite3` and the history folder are never modified. Pin the exact commit (`<commit>` = full commit id) and
+compare the SHA-256 of `install.sh` with `deploy/install.sh` in `SHA256SUMS` of that commit:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/claude/sweet-maxwell-ut8jh4/deploy/install.sh -o install.sh
-bash install.sh
+curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/<commit>/deploy/install.sh -o install.sh && sha256sum install.sh
+REF=<commit> SKIP_AUTO_CHECK=1 APP_DIR=/home/deploy/cloud-check bash install.sh
 ```
-**Private repository**: raw.githubusercontent.com and codeload answer 404 without a key. Create a fine-grained token
-(GitHub → Settings → Developer settings → Fine-grained tokens: only this repository, *Contents: Read-only*, short
-expiry), then on the VM:
-```bash
-read -rs GITHUB_TOKEN && export GITHUB_TOKEN
-printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL -K - -H 'Accept: application/vnd.github.raw' "https://api.github.com/repos/jakkrawan1979/check-backup/contents/deploy/install.sh?ref=<commit>" -o install.sh
-REF=<commit> bash install.sh
-unset GITHUB_TOKEN
-```
-The token is read without echo, passed to curl on stdin (not visible in `ps` or shell history) and never stored.
+If the repository is made private again: create a fine-grained token (only this repository, *Contents:
+Read-only*, short expiry), enter it with `read -rs GITHUB_TOKEN && export GITHUB_TOKEN` (not echoed, passed to
+curl on stdin, never stored by install.sh) and run `unset GITHUB_TOKEN` afterwards. A token that GitHub refuses
+falls back to the public download.
 
 ### Automatic deploy (เขียนบน GitHub แล้ว deploy ลง server อัตโนมัติ)
-`deploy/auto-deploy.sh` makes the VM install every new commit of the branch by itself, so the only step is
+`deploy/auto-deploy.sh` makes the VM install every new commit of `main` by itself, so the only step is
 pushing to GitHub. Every 5 minutes a systemd user timer of the app owner asks GitHub for the newest commit;
 if it is new it downloads exactly that commit and runs its `install.sh` (tests, backup, install, restart,
 health check, automatic rollback). The result is sent to the Discord / e-mail channels of the settings page.
 A commit that failed is not retried (the next one is), nothing runs during the backup check, and only the 15
 newest backups are kept. The VM pulls from GitHub: no SSH key or inbound access is given to GitHub.
 
-Set up once, as root (same read-only token as above; it is stored in `~deploy/.config/cloud-check/github-token`,
-mode 600):
+Set up once, as root. A public repository needs no token; for a private one `setup` asks for the read-only
+token and stores it in `~deploy/.config/cloud-check/github-token` (mode 600):
 ```bash
-read -rs GITHUB_TOKEN && export GITHUB_TOKEN
-printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL -K - -H 'Accept: application/vnd.github.raw' "https://api.github.com/repos/jakkrawan1979/check-backup/contents/deploy/auto-deploy.sh?ref=claude/sweet-maxwell-ut8jh4" -o auto-deploy.sh
+curl -fsSL https://raw.githubusercontent.com/jakkrawan1979/check-backup/main/deploy/auto-deploy.sh -o auto-deploy.sh
 APP_DIR=/home/deploy/cloud-check bash auto-deploy.sh setup
-unset GITHUB_TOKEN
 ```
 Then `bash /home/deploy/cloud-check/auto-deploy.sh status | now | pause | resume | remove`.
-Anyone who can push to the branch changes what runs on the VM: protect it on GitHub (ruleset: block force
-pushes and deletions). When the token expires a notice is sent once; run `setup` again with a new token.
-Changes to the automatic-check timer (`setup-auto-check.sh`) are not applied by automatic deploy; run that
-script by hand when the release notes say so.
+Anyone who can push to `main` changes what runs on the VM: protect it on GitHub (ruleset: block force
+pushes and deletions). Changes to the automatic-check timer (`setup-auto-check.sh`) are not applied by
+automatic deploy; run that script by hand when the release notes say so.
 
 Override with `APP_DIR=... SERVICE=... PORT=... bash install.sh`. If the VM has no internet, copy the repo
 folder over with `scp` and run `SOURCE_DIR=/path/to/check-backup bash install.sh`.
@@ -270,7 +264,7 @@ python3 -m unittest discover -s tests -v
 ## Security
 The app has **no user login**; the form token and confirm dialog are not authentication. It binds to localhost by default.
 Protect any public hostname with Cloudflare Access (or equivalent), or use an SSH tunnel only.
-Even with this repository private, never commit `jobs.sqlite3`, the original SQL dumps, history JSON or any customer data
+This repository is **public**: never commit `jobs.sqlite3`, the original SQL dumps, history JSON or any customer data
 (`.gitignore` blocks the usual file names).
 The settings form can change where notifications (which list customer names) are sent, so anyone who can open the
 page can redirect them: keep the page behind Cloudflare Access or an SSH tunnel.
