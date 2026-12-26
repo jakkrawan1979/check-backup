@@ -4,6 +4,13 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **SMTP password stays with its server**: changing the SMTP server, port or encryption needs the password typed again.
+- **A check that breaks is reported**: an unexpected error (for example a locked database) is sent to Discord / e-mail,
+  and the other service is still checked. The slot is not retried; run the check by hand after fixing the cause.
+- **Daily backup**: the check timer copies `jobs.sqlite3` and the check history into `backups/daily/` once a day
+  (mode 600, last 30 days; a failure is reported once a day). The copies are on the **same machine**: copy them
+  elsewhere to survive a lost disk. To restore: stop `cloud-check-web`, copy `jobs-YYYYMMDD.sqlite3` over
+  `jobs.sqlite3`, start it again.
 - **Other cloud providers (ผู้ให้บริการ cloud อื่น)**: settings page → ผู้ให้บริการ cloud อื่น. Add any S3-compatible
   storage (Wasabi, Backblaze B2, Cloudflare R2, DigitalOcean Spaces, Akamai/Linode, another AWS or IDrive e2
   account, MinIO): pick a preset (fills the endpoint and region), the customer group it holds (Cloud-Server or

@@ -16,3 +16,5 @@ auto_check.json
 .deploy-failed-commit
 .deploy-last-error
 .deploy.lock
+# daily backups (only on the VM)
+backups/
