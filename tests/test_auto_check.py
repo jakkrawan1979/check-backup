@@ -228,6 +228,44 @@ class AutoCheckTest(unittest.TestCase):
         self.assertNotIn('$BACKUP', rows['12-3461']['detail'])
         self.assertEqual(rows['ODD-1']['detail'], '70 B · 2026-12-11 06:00 · odd-name · $BACKUP')
 
+    def test_backup_folder_inside_dated_folders(self):
+        """IDrive layout seen on a real customer: <serial>/<date>/$BACKUP/$C/<serial>/*.sql, with small catalog
+        files written a minute later next to $BACKUP. Only the files inside $BACKUP count."""
+        extra = {'12-3460_company/25-December-2026/$BACKUP/$C/12-3460/DATA2026.sql': (139_700_000, NOW - timedelta(hours=2, minutes=1)),
+                 '12-3460_company/25-December-2026/$BACKUP/$C/12-3460/DATA2025.sql': (138_800_000, NOW - timedelta(hours=2, minutes=3)),
+                 '12-3460_company/25-December-2026/catalog.acx': (16_384, NOW - timedelta(minutes=30)),
+                 '12-3460_company/24-December-2026/$BACKUP/$C/12-3460/DATA2026.sql': (139_600_000, NOW - timedelta(hours=26)),
+                 '12-3460_company/24-December-2026/catalog.acx': (16_384, NOW - timedelta(hours=25))}
+        BUCKETS['shared-backups'].update(extra)
+        try:
+            del self.config['targets']['cloud-backup']['folder']        # default for IDrive e2: $BACKUP
+            self.run_check()
+            rows = {r['serial']: r for r in self.history()['rows']}
+            out = io.StringIO()
+            cac.show_files(self.config, self.db, '12-3460', environ=self.env, out=out, now=NOW)
+        finally:
+            for key in extra:
+                BUCKETS['shared-backups'].pop(key)
+        row = rows['12-3460']
+        self.assertEqual(row['status'], 'pass')
+        self.assertTrue(row['detail'].startswith('133.2 MB · '), row['detail'])
+        self.assertTrue(row['detail'].endswith('· $BACKUP'), row['detail'])
+        self.assertEqual(row['backup']['key'], '12-3460_company/25-December-2026/$BACKUP/$C/12-3460/DATA2026.sql')
+        self.assertEqual(row['backup']['files'], 3)          # a.bak and the catalog files do not count
+        text = out.getvalue()
+        self.assertIn('ตรวจ: เฉพาะไฟล์ในโฟลเดอร์ $BACKUP', text)
+        self.assertIn('ทั้งหมด 3 ไฟล์', text)
+        self.assertNotIn('catalog.acx', text)
+        self.assertNotIn('a.bak', text)
+        self.assertEqual(cac.in_folder('c/$BACKUP/x', 'c/', '$BACKUP'), True)
+        self.assertEqual(cac.in_folder('c/d/$BACKUP/$C/x', 'c/', '$BACKUP'), True)
+        self.assertEqual(cac.in_folder('c/$BACKUP', 'c/', '$BACKUP'), False)              # a file named $BACKUP
+        self.assertEqual(cac.in_folder('c/my$BACKUP/x', 'c/', '$BACKUP'), False)
+        self.assertEqual(cac.in_folder('$BACKUP/x', 'c/', '$BACKUP'), False)             # outside the prefix
+        self.assertEqual(cac.in_folder('c/a/data/$BACKUP/x', 'c/', 'data/$BACKUP'), True)
+        self.assertEqual(cac.in_folder('c/data/a/$BACKUP/x', 'c/', 'data/$BACKUP'), False)
+        self.assertEqual(cac.in_folder('x/$BACKUP/y', 'x/$BACKUP/', '$BACKUP'), True)    # prefix is the folder
+
     def test_show_files_lists_what_the_check_sees(self):
         BUCKETS['bk-12-3456-daily']['$BACKUP/db 1.bak'] = (300, NOW - timedelta(hours=6))
         try:
@@ -238,7 +276,7 @@ class AutoCheckTest(unittest.TestCase):
             BUCKETS['bk-12-3456-daily'].pop('$BACKUP/db 1.bak')
         text = out.getvalue()
         self.assertEqual(code, 0)
-        self.assertIn('ตรวจ: bk-12-3456-daily/$BACKUP/', text)
+        self.assertIn('bk-12-3456-daily/  ตรวจ: เฉพาะไฟล์ในโฟลเดอร์ $BACKUP', text)
         self.assertIn('ทั้งหมด 1 ไฟล์ 300 B', text)
         self.assertIn('2026-12-11 01:00       300 B  $BACKUP/db 1.bak', text)
         self.assertNotIn('db-new.bak', text)
@@ -283,10 +321,6 @@ class AutoCheckTest(unittest.TestCase):
         for bad in ('../x', 'a/../b', 'a\nb', 'a?b'):
             with self.assertRaises(cac.CheckError):
                 cac.check_folder('cloud-backup', {'folder': bad})
-        self.assertEqual(cac.inside('', '$BACKUP'), '$BACKUP/')
-        self.assertEqual(cac.inside('12-3459/', '$BACKUP'), '12-3459/$BACKUP/')
-        self.assertEqual(cac.inside('x/$BACKUP/', '$BACKUP'), 'x/$BACKUP/')
-        self.assertEqual(cac.inside('x/', ''), 'x/')
         self.config['targets']['cloud-backup']['folder'] = '../etc'
         code, out = self.run_check()
         self.assertIn('ชื่อโฟลเดอร์ที่ตรวจไม่ถูกต้อง', out)
