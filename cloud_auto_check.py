@@ -406,11 +406,26 @@ def check_folder_value(service, target):
     return str(target.get('folder', DEFAULT_FOLDER.get(service, '')) or '').strip().strip('/')
 
 
-def inside(prefix, folder):
-    """prefix ('' or 'customer/') plus the checked folder, unless the prefix already ends with it."""
+def in_folder(key, prefix, folder):
+    """True when `key` lies inside the checked folder at any depth below `prefix`.
+
+    '$BACKUP' matches 'c/$BACKUP/x' and 'c/25-December-2026/$BACKUP/$C/x' (IDrive puts it under dated folders);
+    the folder is matched as whole path segments, so 'c/my$BACKUP/x' does not count.
+    """
+    if not key.startswith(prefix):
+        return False
     if not folder or prefix.rstrip('/').endswith(folder):
-        return prefix
-    return prefix + folder + '/'
+        return True
+    parts, dirs = folder.split('/'), key[len(prefix):].split('/')[:-1]
+    return any(dirs[i:i + len(parts)] == parts for i in range(len(dirs) - len(parts) + 1))
+
+
+def only_folder(items, prefix, folder):
+    """(items, used): when some item lies inside the checked folder, only those count; otherwise all of them."""
+    if not folder or prefix.rstrip('/').endswith(folder):
+        return items, False
+    inner = [i for i in items if in_folder(i[0], prefix, folder)]
+    return (inner, True) if inner else (items, False)
 
 
 def check_service(service, target, db_path, now, environ=os.environ, opener=None, max_age_hours=26):
@@ -471,14 +486,13 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
             continue
         hits, problem, used = [], None, set()
         for client, bucket, prefix, folder, name in spots[serial]:
-            inner = inside(prefix, folder)
             try:
                 items = list(client.objects(bucket, prefix, folders=True))
             except CheckError as exc:
                 problem = f'ตรวจไม่ได้ ({name}): {exc}'
                 continue
-            if inner != prefix and any(k.startswith(inner) for k, _, _ in items):
-                items = [i for i in items if i[0].startswith(inner)]     # has the folder: only its files count
+            items, found_folder = only_folder(items, prefix, folder)     # has the folder: only its files count
+            if found_folder:
                 used.add(folder)
             hits.append(summarize(name, [i for i in items if not i[0].endswith('/')], now - ARRIVAL_WINDOW))
         found = merge(hits)
@@ -608,12 +622,11 @@ def show_files(config, db_path, serial, environ=os.environ, opener=None, out=sys
         if not where[serial]:
             print('  ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้', file=out)
         for bucket, prefix in where[serial]:
-            items = list(client.objects(bucket, prefix, folders=True))
-            inner = inside(prefix, folder)
-            used = inner != prefix and any(k.startswith(inner) for k, _, _ in items)
-            files = [i for i in items if not i[0].endswith('/') and (not used or i[0].startswith(inner))]
+            items, used = only_folder(list(client.objects(bucket, prefix, folders=True)), prefix, folder)
+            files = [i for i in items if not i[0].endswith('/')]
             day = [i for i in files if i[2] > now - ARRIVAL_WINDOW]
-            print(f'  {bucket}/{prefix}  ตรวจ: {(bucket + "/" + inner) if used else "ทั้ง bucket/โฟลเดอร์"}', file=out)
+            print(f'  {bucket}/{prefix}  ตรวจ: {f"เฉพาะไฟล์ในโฟลเดอร์ {folder}" if used else "ทั้ง bucket/โฟลเดอร์"}',
+                  file=out)
             print(f'  ทั้งหมด {len(files):,} ไฟล์ {human_size(sum(i[1] for i in files))} · '
                   f'24 ชม.ล่าสุด {len(day):,} ไฟล์ {human_size(sum(i[1] for i in day))}', file=out)
             for key, size, moment in sorted(files, key=lambda i: i[2], reverse=True)[:limit]:
