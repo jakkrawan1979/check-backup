@@ -4,6 +4,15 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Other cloud providers (ผู้ให้บริการ cloud อื่น)**: settings page → ผู้ให้บริการ cloud อื่น. Add any S3-compatible
+  storage (Wasabi, Backblaze B2, Cloudflare R2, DigitalOcean Spaces, Akamai/Linode, another AWS or IDrive e2
+  account, MinIO): pick a preset (fills the endpoint and region), the customer group it holds (Cloud-Server or
+  Cloud-Backup), enable it, and test the connection. Buckets are matched to customers by serial as before; a
+  customer passes when a fresh backup is found in any of its group's storages, and buckets of other providers are
+  shown as `Label:bucket`. Keys are never entered on the web: set them on the VM with
+  `sudo -u deploy python3 /home/deploy/cloud-check/cloud_providers.py --keys <id>` (read-only keys; stored in
+  `auto-check.env`, mode 600). Changing a provider's endpoint or deleting it removes its keys. A provider without
+  keys is skipped; one that cannot be read marks the day incomplete.
 - **IDrive e2 checks the `$BACKUP` folder where there is one**: if a Cloud-Backup customer's bucket (or customer
   folder) has a `$BACKUP/` folder, only the files inside it are checked (newest file, age, size, files of the
   day) and the result ends with `· $BACKUP`; buckets without it are checked as before. Change the folder name, or

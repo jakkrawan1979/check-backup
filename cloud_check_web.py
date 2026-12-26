@@ -16,6 +16,7 @@ import cloud_export
 import cloud_file_report
 import cloud_followup
 import cloud_job_web
+import cloud_providers_web
 import cloud_settings_web
 import cloud_stats
 from cloud_check_history import DATA_DIR, read
@@ -87,7 +88,8 @@ def _navbar(day=None):
 <a href="#charts">กราฟ วัน เดือน ปี<small>แนวโน้มผ่าน/ไม่ผ่าน</small></a>
 <a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
 <a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a>
-<a href="#settings">ตั้งค่าเวลาและแจ้งเตือน<small>เวลาตรวจ · Discord · อีเมล</small></a></div></details>
+<a href="#settings">ตั้งค่าเวลาและแจ้งเตือน<small>เวลาตรวจ · Discord · อีเมล</small></a>
+<a href="#providers">ผู้ให้บริการ cloud อื่น<small>Wasabi · B2 · R2 · S3-compatible</small></a></div></details>
 <a href="#customers">ลูกค้า</a></nav>
 {cloud_alerts.bell(today_bkk(), thai_date, ICON['bell'])}
 <details class="dropdown csv-menu"><summary class="btn btn-quiet btn-sm" aria-label="ดาวน์โหลด CSV">{ICON['download']}<span class="lbl"> CSV</span></summary>
@@ -344,6 +346,7 @@ def render(day, query='', nonce='', notice=None):
 {_part('records', _head('สรุปรายการบันทึก') + records)}
 <div class="no-print">{_head('ลงรายการตรวจประจำวัน', 'บันทึกผลที่ผู้ตรวจสอบดูเอง แยกจากผลอัตโนมัติ ระบบจะให้ตรวจทานก่อนบันทึก') if manual else ''}{manual}
 {_head('ตั้งค่าเวลาตรวจและการแจ้งเตือน', 'ระบบตรวจ AWS / IDrive e2 เองตามเวลาที่กำหนด และแจ้งผลทาง Discord หรืออีเมล')}{cloud_settings_web.section(notice)}
+{_head('ผู้ให้บริการ cloud อื่น (S3-compatible)', 'เพิ่มที่เก็บ bucket อื่นนอกจาก AWS S3 และ IDrive e2 ให้ระบบตรวจด้วย')}{cloud_providers_web.section(notice)}
 {_head('วันที่มีผลตรวจ', f'{HISTORY_DAYS} วันล่าสุด')}{_history(day)}</div>
 </div></main>{_print_dialog()}'''
     return page(f'ผลตรวจ Cloud {thai_date(day)}', body, nonce, day).encode('utf-8')
@@ -402,6 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             cloud_followup.handle_post(self, send_error_page)
         elif path == '/settings':
             cloud_settings_web.handle_post(self, send_error_page)
+        elif path == '/providers':
+            cloud_providers_web.handle_post(self, send_error_page)
         else:
             send_error_page(self, 404, 'ไม่พบหน้านี้', 'ตรวจสอบที่อยู่อีกครั้ง หรือกลับไปหน้าผลตรวจ')
 
