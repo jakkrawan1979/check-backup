@@ -109,6 +109,31 @@ _JS = r'''
     });
   })();
 
+  /* Other cloud providers: preset fills endpoint / region / URL style; confirm before delete */
+  (function () {
+    const box = $('#providers');
+    if (!box) return;
+    let presets = {};
+    try { presets = JSON.parse(box.dataset.presets || '{}'); } catch (e) { presets = {}; }
+    $$('[data-provider-form]', box).forEach(f => {
+      const sel = $('[data-preset]', f), region = $('[data-region]', f), ep = $('[data-endpoint]', f),
+            style = $('[data-style]', f), help = $('[data-help]', f), label = $('[data-label]', f);
+      const fill = (p, r) => (p.endpoint || '').replace('{region}', r || p.region || '');
+      let last = ep.value;
+      const update = changedPreset => {
+        const p = presets[sel.value] || {};
+        if (changedPreset) { region.value = p.region || ''; style.value = p.url_style || 'path'; label.placeholder = p.label || ''; }
+        if (help) help.textContent = p.help || '';
+        if (ep.value === last || changedPreset) { ep.value = fill(p, region.value); last = ep.value; }
+      };
+      sel.addEventListener('change', () => update(true));
+      region.addEventListener('input', () => update(false));
+    });
+    $$('[data-confirm-msg]', box).forEach(b => b.addEventListener('click', e => {
+      if (!window.confirm(b.dataset.confirmMsg)) e.preventDefault();
+    }));
+  })();
+
   /* Period tabs (WAI-ARIA tabs pattern) */
   const tabs = $$('[role="tablist"] [role="tab"]');
   const select = tab => tabs.forEach(t => {

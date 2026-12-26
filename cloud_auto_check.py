@@ -38,6 +38,7 @@ from pathlib import Path
 import cloud_check_history
 import cloud_job_import
 import cloud_notify
+import cloud_providers
 import cloud_settings
 
 BKK = timezone(timedelta(hours=7))
@@ -334,7 +335,7 @@ def load_config(path):
     for service in [s for s, t in targets.items() if 'CHANGE-ME' in t['endpoint']]:
         print(f'{service}: ยังไม่ได้ตั้งค่า endpoint — ข้าม (run setup-auto-check.sh)', file=sys.stderr)
         del targets[service]
-    if not targets:
+    if not targets and not cloud_providers.providers(config):
         raise SystemExit('config: no service is configured yet (run setup-auto-check.sh)')
     return config
 
@@ -413,62 +414,99 @@ def inside(prefix, folder):
 
 
 def check_service(service, target, db_path, now, environ=os.environ, opener=None, max_age_hours=26):
-    """Check every customer of one service. Returns (rows, details, error, unmatched buckets)."""
-    access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
-    if not access or not secret:
-        return [], {}, f'ไม่พบคีย์ใน {target["access_key_env"]} / {target["secret_key_env"]}', []
+    """Check every customer of one service on one storage. Returns (rows, details, error, unmatched buckets)."""
+    rows, details, error, unmatched, _notes = check_targets(service, [target], db_path, now, environ, opener,
+                                                            max_age_hours)
+    return rows, details, error, unmatched
+
+
+def check_targets(service, targets, db_path, now, environ=os.environ, opener=None, max_age_hours=26):
+    """Check every customer of one service on all its storages (the main one plus other providers).
+
+    A customer passes when a fresh backup is found in any of them. Buckets of other providers are shown as
+    "Label:bucket". Returns (rows, details, error, unmatched buckets, notes); a provider without keys is skipped
+    with a note, a provider that cannot be read makes the result incomplete (error).
+    """
     try:
         customers = master_list(db_path, service)
     except (CheckError, sqlite3.Error) as exc:
-        return [], {}, str(exc), []
+        return [], {}, str(exc), [], []
     if not customers:
-        return [], {}, 'ไม่มีลูกค้าในแฟ้มหลัก', []
-    token = environ.get(target['session_token_env']) if target.get('session_token_env') else None
-    client = Client(target['endpoint'], target['region'], access, secret, target.get('url_style', 'virtual'),
-                    opener, token)
-    try:
-        buckets = client.list_buckets()
-    except CheckError as exc:
-        return [], {}, f'อ่านรายชื่อ bucket ไม่ได้ — {exc}', []
-    try:
-        folder = check_folder(service, target)
-    except CheckError as exc:
-        return [], {}, str(exc), []
-    where, unmatched = locate(client, buckets, customers, target.get('buckets') or {})
+        return [], {}, 'ไม่มีลูกค้าในแฟ้มหลัก', [], []
+    spots = {serial: [] for serial, _ in customers}     # serial -> [(client, bucket, prefix, folder, shown name)]
+    unmatched, notes, failures, working = [], [], [], 0
+    for target in targets:
+        extra = bool(target.get('provider_id'))
+        label = target.get('storage_label') or service
+        access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
+        if not access or not secret:
+            if extra:
+                notes.append(f'{label}: ยังไม่ได้ใส่คีย์ — ข้าม')
+            else:
+                failures.append(f'ไม่พบคีย์ใน {target["access_key_env"]} / {target["secret_key_env"]}')
+            continue
+        token = environ.get(target['session_token_env']) if target.get('session_token_env') else None
+        client = Client(target['endpoint'], target['region'], access, secret, target.get('url_style', 'virtual'),
+                        opener, token)
+        try:
+            folder = check_folder(service, target)
+            buckets = client.list_buckets()
+        except CheckError as exc:
+            failures.append((f'{label}: ' if extra else '') + f'อ่านรายชื่อ bucket ไม่ได้ — {exc}'
+                            if 'โฟลเดอร์' not in str(exc) else str(exc))
+            continue
+        working += 1
+        shown = (lambda b: f'{label}:{b}') if extra else (lambda b: b)
+        where, free = locate(client, buckets, customers, target.get('buckets') or {})
+        for serial, places in where.items():
+            spots[serial] += [(client, b, f, folder, shown(b)) for b, f in places]
+        unmatched += [shown(b) for b in free]
+    if not working:
+        return [], {}, ' · '.join(failures) or 'ไม่มีที่เก็บข้อมูลที่ตรวจได้', [], notes
     rows, details, errors = [], {}, 0
     for serial, company in customers:
-        if not where[serial]:
+        if not spots[serial]:
             rows.append((serial, company, 'fail', 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'))
             details[serial] = None
             continue
-        hits, problem, in_folder = [], None, False
-        for bucket, prefix in where[serial]:
+        hits, problem, used = [], None, set()
+        for client, bucket, prefix, folder, name in spots[serial]:
             inner = inside(prefix, folder)
             try:
                 items = list(client.objects(bucket, prefix, folders=True))
             except CheckError as exc:
-                problem = f'ตรวจไม่ได้ ({bucket}): {exc}'
+                problem = f'ตรวจไม่ได้ ({name}): {exc}'
                 continue
             if inner != prefix and any(k.startswith(inner) for k, _, _ in items):
                 items = [i for i in items if i[0].startswith(inner)]     # has the folder: only its files count
-                in_folder = True
-            hits.append(summarize(bucket, [i for i in items if not i[0].endswith('/')], now - ARRIVAL_WINDOW))
+                used.add(folder)
+            hits.append(summarize(name, [i for i in items if not i[0].endswith('/')], now - ARRIVAL_WINDOW))
         found = merge(hits)
         if found is None and problem:
             status, text = 'fail', problem
             errors += 1
         else:
             status, text = judge(found, now, max_age_hours)
-            if in_folder:
-                text += f' · {folder}'
+            if used:
+                text += ' · ' + ', '.join(sorted(used))
             if found is None:
-                text += ' (' + ', '.join(b + ('/' + f if f else '') for b, f in where[serial]) + ')'
+                text += ' (' + ', '.join(n + ('/' + p if p else '') for _, _, p, _, n in spots[serial]) + ')'
         rows.append((serial, company, status, text))
         details[serial] = found
-    error = None
-    if errors and errors == sum(1 for s, _ in customers if where[s]):
+    error = ' · '.join(failures) or None            # a storage that could not be read: results are incomplete
+    if not error and errors and errors == sum(1 for s, _ in customers if spots[s]):
         error = f'ตรวจไม่ได้ทุก bucket — {next(r[3] for r in rows if r[3].startswith("ตรวจไม่ได้"))}'
-    return rows, details, error, unmatched
+    return rows, details, error, unmatched, notes
+
+
+def service_targets(config, service):
+    """The storages that hold one service's backups: targets.<service> plus enabled providers for it."""
+    main = (config.get('targets') or {}).get(service)
+    out = [main] if main else []
+    folder = check_folder_value(service, main) if main else None
+    out += [cloud_providers.as_target(p, folder) for p in cloud_providers.providers(config)
+            if p.get('service') == service and p.get('enabled')]
+    return out
 
 
 def write_ledger(db_path, service, day, rows, details, storage):
@@ -511,13 +549,16 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
     day = (now.astimezone(BKK) - timedelta(days=1)).date().isoformat()
     status_code, results = 0, []
     for service in services:
-        target = (config.get('targets') or {}).get(service)
-        if not target:
+        targets = service_targets(config, service)
+        if not targets:
             continue
-        rows, details, error, unmatched = check_service(service, target, db_path, now, environ, opener, max_age)
+        rows, details, error, unmatched, notes = check_targets(service, targets, db_path, now, environ, opener,
+                                                               max_age)
         results.append((service, rows, error))
         passed = sum(r[2] == 'pass' for r in rows)
         print(f'{service}: {passed}/{len(rows)} ผ่าน' + (f' — {error}' if error else ''), file=out)
+        for note in notes:
+            print(f'  {note}', file=out)
         for serial, company, status, text in rows:
             if status != 'pass':
                 print(f'  ✗ {serial} {company}: {text}', file=out)
@@ -529,10 +570,11 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         if dry_run:
             continue
         cloud_check_history.save(service, rows, error, now.astimezone(BKK), details=details)
+        target = (config.get('targets') or {}).get(service) or {}
         if rows and not error and not recording(target):
             print(f'  ไม่บันทึกลงรายการ (ปิดการบันทึกของ {service} ไว้ในหน้าตั้งค่า)', file=out)
         if rows and not error and recording(target):
-            write_ledger(db_path, service, day, rows, details, target.get('storage_label') or service)
+            write_ledger(db_path, service, day, rows, details, targets[0].get('storage_label') or service)
     if not dry_run:
         sent = cloud_notify.notify(config, day, results, environ, opener=notify_opener, smtp_factory=smtp_factory)
         if sent:
@@ -544,10 +586,7 @@ def show_files(config, db_path, serial, environ=os.environ, opener=None, out=sys
     """Print what the check sees for one customer: where it looked, and the newest files with their sizes."""
     now = now or datetime.now(timezone.utc)
     shown = False
-    for service in SERVICES:
-        target = (config.get('targets') or {}).get(service)
-        if not target:
-            continue
+    for service, target in [(s, t) for s in SERVICES for t in service_targets(config, s)]:
         access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
         try:
             customers = [c for c in master_list(db_path, service) if c[0] == serial]
@@ -559,9 +598,13 @@ def show_files(config, db_path, serial, environ=os.environ, opener=None, out=sys
         token = environ.get(target['session_token_env']) if target.get('session_token_env') else None
         client = Client(target['endpoint'], target['region'], access, secret, target.get('url_style', 'virtual'),
                         opener, token)
-        folder = check_folder(service, target)
-        where, _ = locate(client, client.list_buckets(), customers, target.get('buckets') or {})
-        print(f'{service}: {serial} {customers[0][1]}', file=out)
+        print(f'{service} · {target.get("storage_label") or service}: {serial} {customers[0][1]}', file=out)
+        try:
+            folder = check_folder(service, target)
+            where, _ = locate(client, client.list_buckets(), customers, target.get('buckets') or {})
+        except CheckError as exc:
+            print(f'  ตรวจไม่ได้: {exc}', file=out)
+            continue
         if not where[serial]:
             print('  ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้', file=out)
         for bucket, prefix in where[serial]:

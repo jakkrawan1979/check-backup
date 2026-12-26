@@ -384,6 +384,20 @@ tr.empty-file td{background:var(--fail-soft);color:var(--fail)}
 .settings .actions{flex-wrap:wrap}
 .settings .radio input{width:18px;height:18px;min-height:0;accent-color:var(--teal);margin:0}
 .settings fieldset>label.wide{flex:1 1 420px}
+#providers table.providers td{vertical-align:top}
+#providers table.providers code{font-size:.85em;word-break:break-all}
+#providers td.provider-actions{white-space:nowrap;text-align:right;width:1%}
+#providers .provider-actions form{display:inline-block;margin:0 0 0 6px;padding:0;border:0;background:none;box-shadow:none}
+#providers tr.provider-more td{padding-top:0;border-top:0}
+#providers tr.provider-more details summary{cursor:pointer;color:var(--teal);font-weight:600;padding:4px 0}
+#providers .provider-form{display:flex;flex-direction:column;gap:12px;margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:var(--r-lg)}
+#providers .provider-add{margin-top:14px}
+#providers .provider-add>summary{list-style:none;display:inline-flex;cursor:pointer}
+#providers .provider-add>summary::-webkit-details-marker{display:none}
+#providers .lead{margin-bottom:12px}
+@media (max-width:720px){#providers .grid3{grid-template-columns:1fr}#providers .grid3 .wide{grid-column:auto}
+#providers table.providers thead{display:none}#providers table.providers tr,#providers table.providers td{display:block;width:100%}
+#providers td.provider-actions{text-align:left;white-space:normal}#providers .provider-actions form{margin:0 6px 6px 0}}
 .settings .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:100%}
 .settings .grid3 .wide{grid-column:span 3}
 .settings-status{display:flex;flex-wrap:wrap;gap:8px 22px;margin:0 0 14px;color:var(--muted);font-size:.92rem}

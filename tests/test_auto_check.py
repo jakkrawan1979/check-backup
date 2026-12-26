@@ -244,6 +244,37 @@ class AutoCheckTest(unittest.TestCase):
         self.assertNotIn('db-new.bak', text)
         self.assertEqual(cac.show_files(self.config, self.db, 'NOPE', environ=self.env, out=io.StringIO()), 1)
 
+    def test_other_provider_is_checked_with_the_main_storage(self):
+        provider = {'id': 'wasabi-1', 'label': 'Wasabi', 'preset': 'wasabi', 'service': 'cloud-backup',
+                    'endpoint': self.endpoint, 'region': 'us-east-1', 'url_style': 'path', 'enabled': True,
+                    'buckets': {'12-3462': 'shared-backups/other/'}}
+        self.config['providers'] = [provider,
+                                    dict(provider, id='nokeys', label='B2'),                     # no keys: skipped
+                                    dict(provider, id='off', label='Off', enabled=False)]       # disabled: ignored
+        env = dict(self.env, PROVIDER_WASABI_1_ACCESS_KEY_ID=KEY, PROVIDER_WASABI_1_SECRET_ACCESS_KEY=SECRET)
+        code, out = self.run_check(environ=env)
+        doc = self.history()
+        rows = {r['serial']: r for r in doc['rows']}
+        # 12-3462 has no bucket on the main storage but one on Wasabi: now it passes, shown as "Wasabi:bucket"
+        self.assertEqual(rows['12-3462']['status'], 'pass')
+        self.assertIn('Wasabi:shared-backups', rows['12-3462']['detail'])
+        self.assertEqual(rows['12-3462']['backup']['bucket'], 'Wasabi:shared-backups')
+        self.assertEqual(doc['state'], 'complete')
+        self.assertIn('B2: ยังไม่ได้ใส่คีย์ — ข้าม', out)
+        self.assertNotIn('Off', out)
+        self.assertIn('Wasabi:unrelated-1', out)
+        db = sqlite3.connect(self.db)
+        ledger = db.execute("SELECT storage FROM job_entries WHERE source='auto' AND serial='12-3462'").fetchone()
+        db.close()
+        self.assertIn('Wasabi:shared-backups', ledger[0])
+        # a provider that cannot be read makes the day incomplete (no ledger rows written)
+        provider['endpoint'] = 'http://127.0.0.1:9'
+        self.config['providers'] = [provider]
+        code, out = self.run_check(environ=env)
+        doc = self.history()
+        self.assertEqual(doc['state'], 'incomplete')
+        self.assertIn('Wasabi: อ่านรายชื่อ bucket ไม่ได้', doc['error'])
+
     def test_check_folder_setting(self):
         self.assertEqual(cac.check_folder('cloud-backup', {}), '$BACKUP')
         self.assertEqual(cac.check_folder('cloud-server', {}), '')
