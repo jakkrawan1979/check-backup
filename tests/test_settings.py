@@ -130,6 +130,15 @@ class AlertsTest(unittest.TestCase):
         self.assertIn('403 InvalidAccessKeyId', alerts[3]['lines'][0])
         self.assertEqual(cloud_alerts.daily_alerts(today, read=lambda s, d: None), [])   # fresh install: quiet
 
+    def test_alert_for_a_backup_smaller_than_usual(self):
+        doc = history('2026-12-10', 'cloud-server')
+        doc['rows'][1]['detail'] = '5 MB · ⚠ ได้น้อยกว่าปกติ: 1 ไฟล์'
+        docs = {('2026-12-10', 'cloud-server'): doc,
+                ('2026-12-10', 'cloud-backup'): history('2026-12-10', 'cloud-backup')}
+        alert = cloud_alerts.daily_alerts(date(2026, 12, 11), read=lambda s, d: docs.get((d, s)))[0]
+        self.assertEqual((alert['level'], alert['title']), ('warn', 'ผ่านครบ แต่ควรตรวจ 1 ราย'))
+        self.assertIn('S1 Customer 1', ' '.join(alert['lines']))
+
     def test_bell_escapes_text(self):
         alert = {'day': date(2026, 12, 10), 'level': 'bad', 'title': 'x', 'lines': ['<script>x</script>'],
                  'key': '2026-12-10:bad:abc'}

@@ -8,6 +8,7 @@ import html
 from datetime import timedelta
 
 import cloud_check_history
+import cloud_notify
 
 DAYS = 14
 SERVICES = (('cloud-server', 'Cloud-Server'), ('cloud-backup', 'Cloud-Backup'))
@@ -30,7 +31,7 @@ def daily_alerts(today, days=DAYS, read=cloud_check_history.read):
     for d in window:
         if d < first:
             continue
-        lines, level, failed = [], 'ok', 0
+        lines, level, failed, warned = [], 'ok', 0, 0
         for service, label in SERVICES:
             item = found[(d, service)]
             if not item:
@@ -50,10 +51,18 @@ def daily_alerts(today, days=DAYS, read=cloud_check_history.read):
                 level = 'bad'
             elif item.get('state') == 'complete':
                 lines.append(f'{label}: ผ่านครบ {int(item.get("total") or 0)} ราย')
+            short = [f'{r.get("serial", "")} {r.get("name", "")}'.strip() for r in item.get('rows', [])
+                     if r.get('status') == 'pass' and cloud_notify.WARNING in str(r.get('detail') or '')]
+            if short:
+                warned += len(short)
+                more = f' และอีก {len(short) - NAMES_SHOWN} ราย' if len(short) > NAMES_SHOWN else ''
+                lines.append(f'{label}: ได้น้อยกว่าปกติ {len(short)} ราย — {", ".join(short[:NAMES_SHOWN])}{more}')
         if level == 'bad':
             title = f'ไม่ผ่าน {failed} ราย' if failed else 'ตรวจไม่ครบ'
         elif level == 'warn':
             title = 'ผลตรวจไม่ครบทุกบริการ'
+        elif warned:
+            level, title = 'warn', f'ผ่านครบ แต่ควรตรวจ {warned} ราย'
         else:
             title = 'ผ่านครบทุกราย'
         digest = hashlib.sha256('\n'.join(lines).encode('utf-8')).hexdigest()[:10]

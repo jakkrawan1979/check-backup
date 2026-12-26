@@ -25,6 +25,7 @@ from email.message import EmailMessage
 MONTHS = ('ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.')
 LABELS = {'cloud-server': 'Cloud-Server', 'cloud-backup': 'Cloud-Backup'}
 DISCORD_LIMIT = 1900          # Discord allows 2000 characters per message
+WARNING = '⚠'                 # marks a passed row that still needs a look
 MAX_LINES = 60                # failures listed per service before "… and N more"
 WEBHOOK_HOSTS = ('https://discord.com/api/webhooks/', 'https://discordapp.com/api/webhooks/',
                  'https://ptb.discord.com/api/webhooks/', 'https://canary.discord.com/api/webhooks/')
@@ -37,7 +38,7 @@ def thai_day(iso):
 
 def summarize(day, results):
     """(subject, text, has_problem) from [(service, rows, error)]; rows are (serial, company, status, text)."""
-    lines, failed_total, problem = [], 0, False
+    lines, failed_total, problem, warned_total = [], 0, False, 0
     for service, rows, error in results:
         passed = sum(r[2] == 'pass' for r in rows)
         failed = [r for r in rows if r[2] != 'pass']
@@ -49,7 +50,11 @@ def summarize(day, results):
             lines.append(f'   • {serial} {company}: {text}')
         if len(failed) > MAX_LINES:
             lines.append(f'   … และอีก {len(failed) - MAX_LINES} ราย')
-        problem = problem or bool(failed or error)
+        warned = [r for r in rows if r[2] == 'pass' and WARNING in r[3]]
+        warned_total += len(warned)
+        for serial, company, _status, text in warned[:MAX_LINES]:
+            lines.append(f'   {WARNING} {serial} {company}: {text[text.index(WARNING) + 1:].strip()}')
+        problem = problem or bool(failed or error or warned)
     if not results:
         lines.append('ไม่มีบริการที่ตั้งค่าไว้')
     head = f'ผลตรวจสำรองข้อมูล Cloud ประจำวันที่ {thai_day(day)}'
@@ -59,6 +64,8 @@ def summarize(day, results):
         status = f'ไม่ผ่าน {failed_total} ราย'
     else:
         status = 'ผ่านครบทุกราย'
+    if warned_total:
+        status += f' · ควรตรวจ {warned_total} ราย'
     return f'[Cloud Check] {thai_day(day)}: {status}', head + '\n' + '\n'.join(lines), problem
 
 
