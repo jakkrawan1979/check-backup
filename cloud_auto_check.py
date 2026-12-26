@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sqlite3
+import statistics
 import sys
 import traceback
 import urllib.error
@@ -33,7 +34,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import cloud_backup
@@ -284,6 +285,9 @@ def human_size(n):
         n /= 1024
 
 
+BASELINE_DAYS, MIN_BASELINE, LOOKBACK = 7, 3, 21     # "usual" = median of up to 7 of the last 21 days
+LESS_THAN_USUAL = 0.7                       # warn under 70 % of the usual number of files or bytes
+RULE = cloud_check_history.RULE
 ARRIVAL_WINDOW = timedelta(hours=24)       # "files backed up that day" = modified in the 24 h before the check
 NAMES_IN_LEDGER = 480                       # characters of file names kept in the ledger's name column
 
@@ -353,12 +357,14 @@ def master_list(db_path, service):
                           (service,)).fetchall()
 
 
-def locate(client, buckets, customers, mapping):
+def locate(client, buckets, customers, mapping, unreadable=None):
     """Where each customer's backups are: {serial: [(bucket, folder prefix)]}, plus buckets nobody uses.
 
     1. ``mapping`` from the config (serial -> "bucket" or "bucket/folder", or a list of those);
     2. buckets whose name contains the serial;
     3. top-level folders named after the serial, in buckets that matched no customer by name.
+
+    Buckets whose folders cannot be listed are added to `unreadable` as (bucket, reason).
     """
     where, used = {}, set()
     patterns = {serial: serial_pattern(serial) for serial, _ in customers}
@@ -380,7 +386,9 @@ def locate(client, buckets, customers, mapping):
         for bucket in [b for b in buckets if b not in used]:
             try:
                 folders = client.top_folders(bucket)
-            except CheckError:
+            except CheckError as exc:
+                if unreadable is not None:
+                    unreadable.append((bucket, str(exc)))
                 continue
             for serial in missing:
                 pat = patterns[serial]
@@ -451,7 +459,7 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
     if not customers:
         return [], {}, 'ไม่มีลูกค้าในแฟ้มหลัก', [], []
     spots = {serial: [] for serial, _ in customers}     # serial -> [(client, bucket, prefix, folder, shown name)]
-    unmatched, notes, failures, working = [], [], [], 0
+    unmatched, notes, failures, working, unreadable = [], [], [], 0, []
     for target in targets:
         extra = bool(target.get('provider_id'))
         label = target.get('storage_label') or service
@@ -474,7 +482,10 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
             continue
         working += 1
         shown = (lambda b: f'{label}:{b}') if extra else (lambda b: b)
-        where, free = locate(client, buckets, customers, target.get('buckets') or {})
+        refused = []
+        where, free = locate(client, buckets, customers, target.get('buckets') or {}, refused)
+        notes += [f'เปิดดูไม่ได้: {shown(b)} ({why})' for b, why in refused]
+        unreadable += [shown(b) for b, _ in refused]
         for serial, places in where.items():
             spots[serial] += [(client, b, f, folder, shown(b)) for b, f in places]
         unmatched += [shown(b) for b in free]
@@ -483,7 +494,11 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
     rows, details, errors = [], {}, 0
     for serial, company in customers:
         if not spots[serial]:
-            rows.append((serial, company, 'fail', 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'))
+            text = 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'
+            if unreadable:                  # it may be inside one of these: say so instead of "there is none"
+                more = ' …' if len(unreadable) > 5 else ''
+                text += f' (เปิดดูไม่ได้ {len(unreadable)} bucket: {", ".join(unreadable[:5])}{more})'
+            rows.append((serial, company, 'fail', text))
             details[serial] = None
             continue
         hits, problem, used = [], None, set()
@@ -513,6 +528,46 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
     if not error and errors and errors == sum(1 for s, _ in customers if spots[s]):
         error = f'ตรวจไม่ได้ทุก bucket — {next(r[3] for r in rows if r[3].startswith("ตรวจไม่ได้"))}'
     return rows, details, error, unmatched, notes
+
+
+def shortfall(service, serial, found, day):
+    """A warning when clearly less arrived than this customer usually sends, else ''.
+
+    Compared with the median of the last BASELINE_DAYS days (before `day`) on which something arrived; needs
+    MIN_BASELINE such days. Only days counted by the same rule (RULE) are used.
+    """
+    past = []
+    for back in range(1, LOOKBACK + 1):
+        earlier = (date.fromisoformat(day) - timedelta(days=back)).isoformat()
+        try:
+            doc = cloud_check_history.read(service, earlier) or {}
+        except (OSError, ValueError):
+            continue
+        for row in doc.get('rows') or []:
+            new = (row.get('backup') or {}).get('new') or {}
+            if row.get('serial') == serial and new.get('rule') == RULE and new.get('files'):
+                past.append((new['files'], new.get('bytes') or 0))
+        if len(past) >= BASELINE_DAYS:
+            break
+    if len(past) < MIN_BASELINE:
+        return ''
+    usual_files = statistics.median_low(p[0] for p in past)
+    usual_bytes = statistics.median_low(p[1] for p in past)
+    arrivals = found[6] if found and len(found) > 6 else []
+    files, size = len(arrivals), sum(a[2] for a in arrivals)
+    if files >= usual_files * LESS_THAN_USUAL and size >= usual_bytes * LESS_THAN_USUAL:
+        return ''
+    return (f'⚠ ได้น้อยกว่าปกติ: {files} ไฟล์ {human_size(size)} '
+            f'(ปกติ {usual_files} ไฟล์ {human_size(usual_bytes)})')
+
+
+def add_warnings(service, rows, details, day):
+    """rows with the shortfall warning added to the text of the customers that passed."""
+    out = []
+    for serial, company, status, text in rows:
+        warning = shortfall(service, serial, details.get(serial), day) if status == 'pass' else ''
+        out.append((serial, company, status, f'{text} · {warning}' if warning else text))
+    return out
 
 
 def service_targets(config, service):
@@ -574,6 +629,10 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         except Exception as exc:                  # noqa: BLE001 - report it, and go on with the other service
             traceback.print_exc(file=out)
             rows, details, error, unmatched, notes = [], {}, f'การตรวจหยุดเพราะข้อผิดพลาด — {exc}', [], []
+        try:
+            rows = add_warnings(service, rows, details, day)
+        except Exception:                         # noqa: BLE001 - a warning must never stop the check
+            traceback.print_exc(file=out)
         results.append((service, rows, error))
         passed = sum(r[2] == 'pass' for r in rows)
         print(f'{service}: {passed}/{len(rows)} ผ่าน' + (f' — {error}' if error else ''), file=out)
@@ -582,6 +641,8 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         for serial, company, status, text in rows:
             if status != 'pass':
                 print(f'  ✗ {serial} {company}: {text}', file=out)
+            elif cloud_notify.WARNING in text:
+                print(f'  ⚠ {serial} {company}: {text}', file=out)
         if unmatched:
             shown = ', '.join(unmatched[:40]) + (f' … (+{len(unmatched) - 40})' if len(unmatched) > 40 else '')
             print(f'  bucket ที่ไม่ตรงกับลูกค้าใด ({len(unmatched)}): {shown}', file=out)

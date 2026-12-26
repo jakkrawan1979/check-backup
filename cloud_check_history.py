@@ -12,6 +12,9 @@ SERVICES = {'cloud-server', 'cloud-backup'}
 MAX_FILES = 100          # file names kept per customer per day (counts and sizes cover every file)
 
 
+RULE = 2      # how new files are counted; bump it when that changes, so old days are not compared (2: $BACKUP at any depth)
+
+
 def _backup(found):
     """Structured facts about the newest backup object (from cloud_auto_check), for the customer page."""
     if not found:
@@ -29,7 +32,7 @@ def _backup(found):
             entry['files'] += 1
             entry['bytes'] += int(size)
             entry['empty'] += int(size) <= 0
-        info['new'] = {'files': len(arrivals), 'bytes': sum(int(a[2]) for a in arrivals),
+        info['new'] = {'rule': RULE, 'files': len(arrivals), 'bytes': sum(int(a[2]) for a in arrivals),
                        'empty': sum(int(a[2]) <= 0 for a in arrivals), 'by_bucket': by_bucket,
                        'list': [{'bucket': str(b), 'key': str(k)[:300], 'size': int(size),
                                  'modified': m.astimezone(BKK).isoformat(timespec='seconds')}

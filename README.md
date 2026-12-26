@@ -4,6 +4,12 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Warning when less arrived than usual (ได้น้อยกว่าปกติ)**: a customer that still passes but sent under 70 % of its
+  usual number of files or bytes (median of up to 7 earlier days, at least 3 needed) is marked `⚠` in the result,
+  the daily alert and the Discord / e-mail message, which is then sent even with "problems only". History written
+  before this version is not used, so the first warnings can appear after 3 days.
+- **Unreadable buckets are named**: a bucket whose folders cannot be listed is printed by the check, and a customer
+  that is not found says so instead of only "ไม่พบ".
 - **SMTP password stays with its server**: changing the SMTP server, port or encryption needs the password typed again.
 - **A check that breaks is reported**: an unexpected error (for example a locked database) is sent to Discord / e-mail,
   and the other service is still checked. The slot is not retried; run the check by hand after fixing the cause.

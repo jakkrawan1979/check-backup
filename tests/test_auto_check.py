@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 import urllib.parse
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -172,7 +172,7 @@ class AutoCheckTest(unittest.TestCase):
             'bucket': 'bk-12-3456-daily', 'key': 'db-new.bak', 'size': 5 * 1024 ** 2, 'files': 2,
             'total': 5 * 1024 ** 2 + 100, 'modified': '2026-12-11T02:00:00+07:00'})
         self.assertEqual(backup['new'], {
-            'files': 1, 'bytes': 5 * 1024 ** 2, 'empty': 0,
+            'rule': cac.RULE, 'files': 1, 'bytes': 5 * 1024 ** 2, 'empty': 0,
             'by_bucket': {'bk-12-3456-daily': {'files': 1, 'bytes': 5 * 1024 ** 2, 'empty': 0}},
             'list': [{'bucket': 'bk-12-3456-daily', 'key': 'db-new.bak', 'size': 5 * 1024 ** 2,
                       'modified': '2026-12-11T02:00:00+07:00'}]})
@@ -343,6 +343,68 @@ class AutoCheckTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('ตรวจไม่สำเร็จ', announce.call_args[0][1])
         self.assertIn('no service is configured', announce.call_args[0][2])
+
+    def past_days(self, serial, counts, rule=cac.RULE, size=1_000_000):
+        """Write history files for the days before DAY: `counts` new files per day, newest first."""
+        cloud_check_history.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        for i, count in enumerate(counts, 1):
+            day = (date.fromisoformat(DAY) - timedelta(days=i)).isoformat()
+            new = {'files': count, 'bytes': count * size}
+            if rule:
+                new['rule'] = rule
+            (cloud_check_history.DATA_DIR / f'{day}-cloud-backup.json').write_text(json.dumps(
+                {'rows': [{'serial': serial, 'status': 'pass', 'backup': {'new': new}}]}))
+
+    def test_warning_when_less_arrived_than_usual(self):
+        found = ('k', 100, NOW, 1, 'b', 100, [('b', 'k', 1_000_000, NOW)])      # one file of 1 MB arrived
+        warn = lambda: cac.shortfall('cloud-backup', '12-3456', found, DAY)      # noqa: E731
+        self.assertEqual(warn(), '')                                             # no history yet
+        self.past_days('12-3456', [3, 3])
+        self.assertEqual(warn(), '')                                             # two days are not enough
+        self.past_days('12-3456', [3, 3, 3, 1])
+        self.assertEqual(warn(), '⚠ ได้น้อยกว่าปกติ: 1 ไฟล์ 976.6 KB (ปกติ 3 ไฟล์ 2.9 MB)')
+        self.past_days('12-3456', [1, 1, 1], size=10_000_000)                    # same count, a tenth of the size
+        self.assertIn('⚠', warn())
+        self.past_days('12-3456', [1, 1, 1], size=1_200_000)                     # normal wobble
+        self.assertEqual(warn(), '')
+        self.past_days('12-3456', [6, 6, 6], rule=None)                          # counted the old way: ignored
+        self.assertEqual(cac.shortfall('cloud-backup', '12-3456', found, '2020-01-01'), '')
+        self.assertEqual(warn(), '')
+
+    def test_warning_reaches_the_result_and_the_notification(self):
+        sent = []
+
+        def opener(request, timeout=None):
+            sent.append(json.loads(request.data)['content'])
+            return io.BytesIO(b'')
+
+        self.config['notify'] = {'discord': {'webhook_env': 'HOOK'}, 'when': 'problems'}
+        self.past_days('12-3456', [9, 9, 9])
+        _, out = self.run_check(environ=dict(self.env, HOOK='https://discord.com/api/webhooks/1/x'),
+                                notify_opener=opener)
+        row = {r['serial']: r for r in self.history()['rows']}['12-3456']
+        self.assertEqual(row['status'], 'pass')                                  # a warning, not a failure
+        self.assertIn('⚠ ได้น้อยกว่าปกติ', row['detail'])
+        self.assertEqual(row['backup']['new']['rule'], cac.RULE)
+        self.assertIn('⚠ 12-3456', out)
+        self.assertIn('⚠ 12-3456', sent[0])
+
+    def test_unreadable_bucket_is_named_when_a_customer_is_not_found(self):
+        real = cac.Client.top_folders
+
+        def refuse(client, bucket):
+            if bucket == 'unrelated-1':
+                raise cac.CheckError('HTTP 403 AccessDenied')
+            return real(client, bucket)
+
+        with mock.patch.object(cac.Client, 'top_folders', refuse):
+            _, out = self.run_check()
+        rows = {r['serial']: r for r in self.history()['rows']}
+        self.assertEqual(rows['12-3462']['reason'],
+                         'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้ (เปิดดูไม่ได้ 1 bucket: unrelated-1)')
+        self.assertIn('เปิดดูไม่ได้: unrelated-1 (HTTP 403 AccessDenied)', out)
+        self.assertEqual(self.history()['state'], 'complete')
+        self.assertEqual(rows['12-3456']['status'], 'pass')
 
     def test_check_folder_setting(self):
         self.assertEqual(cac.check_folder('cloud-backup', {}), '$BACKUP')
