@@ -27,6 +27,7 @@ import os
 import re
 import sqlite3
 import sys
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +36,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import cloud_backup
 import cloud_check_history
 import cloud_job_import
 import cloud_notify
@@ -525,7 +527,7 @@ def service_targets(config, service):
 
 def write_ledger(db_path, service, day, rows, details, storage):
     """Replace this day's automatic ledger rows for one service."""
-    with closing(sqlite3.connect(db_path)) as db, db:
+    with closing(sqlite3.connect(db_path, timeout=30)) as db, db:      # wait if the web page is writing
         db.executescript(cloud_job_import.SCHEMA)
         db.execute("DELETE FROM job_entries WHERE service=? AND entry_date=? AND source='auto'", (service, day))
         backup = service == 'cloud-backup'
@@ -566,8 +568,12 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         targets = service_targets(config, service)
         if not targets:
             continue
-        rows, details, error, unmatched, notes = check_targets(service, targets, db_path, now, environ, opener,
-                                                               max_age)
+        try:
+            rows, details, error, unmatched, notes = check_targets(service, targets, db_path, now, environ, opener,
+                                                                   max_age)
+        except Exception as exc:                  # noqa: BLE001 - report it, and go on with the other service
+            traceback.print_exc(file=out)
+            rows, details, error, unmatched, notes = [], {}, f'การตรวจหยุดเพราะข้อผิดพลาด — {exc}', [], []
         results.append((service, rows, error))
         passed = sum(r[2] == 'pass' for r in rows)
         print(f'{service}: {passed}/{len(rows)} ผ่าน' + (f' — {error}' if error else ''), file=out)
@@ -583,12 +589,17 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
             status_code = 1
         if dry_run:
             continue
-        cloud_check_history.save(service, rows, error, now.astimezone(BKK), details=details)
-        target = (config.get('targets') or {}).get(service) or {}
-        if rows and not error and not recording(target):
-            print(f'  ไม่บันทึกลงรายการ (ปิดการบันทึกของ {service} ไว้ในหน้าตั้งค่า)', file=out)
-        if rows and not error and recording(target):
-            write_ledger(db_path, service, day, rows, details, targets[0].get('storage_label') or service)
+        try:
+            cloud_check_history.save(service, rows, error, now.astimezone(BKK), details=details)
+            target = (config.get('targets') or {}).get(service) or {}
+            if rows and not error and not recording(target):
+                print(f'  ไม่บันทึกลงรายการ (ปิดการบันทึกของ {service} ไว้ในหน้าตั้งค่า)', file=out)
+            if rows and not error and recording(target):
+                write_ledger(db_path, service, day, rows, details, targets[0].get('storage_label') or service)
+        except Exception as exc:                  # noqa: BLE001 - a result that is not saved must still be told
+            traceback.print_exc(file=out)
+            status_code = 1
+            results[-1] = (service, rows, ' · '.join(filter(None, [error, f'บันทึกผลไม่สำเร็จ — {exc}'])))
     if not dry_run:
         sent = cloud_notify.notify(config, day, results, environ, opener=notify_opener, smtp_factory=smtp_factory)
         if sent:
@@ -651,6 +662,14 @@ def test_notify(config, environ=os.environ, out=sys.stdout):
     return 0 if len(sent) == len(found) else 1
 
 
+def tell_failure(config, title, text, environ=os.environ):
+    """Send a failure notice to the configured channels, whatever the "when" setting says."""
+    try:
+        cloud_notify.announce(config, f'[Cloud Check] {title}', f'Cloud Check: {title}\n{text}', environ)
+    except Exception:                             # noqa: BLE001 - nothing left to report it with
+        traceback.print_exc()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Check customer backups on AWS S3 / IDrive e2 and record the results.')
     parser.add_argument('db', help='jobs.sqlite3 (with the customers master list)')
@@ -673,6 +692,8 @@ def main(argv=None):
             return 2
     keys = []
     if args.scheduled:
+        cloud_backup.run_daily(args.db, cloud_check_history.DATA_DIR,
+                               lambda text: tell_failure(raw, 'สำรองข้อมูลไม่สำเร็จ', text))
         now = datetime.now(timezone.utc)
         state = cloud_settings.read_state(args.config)
         keys = cloud_settings.due(cloud_settings.schedule(raw), now, set(state.get('done') or []))
@@ -683,7 +704,13 @@ def main(argv=None):
             return 0
         print('รอบตามเวลา: ' + ', '.join(keys))
         cloud_settings.mark_done(keys, args.config)      # before running: a crash must not retry every 5 minutes
-    code = run(load_config(args.config), args.db, tuple(args.service or SERVICES), args.dry_run)
+    try:
+        code = run(load_config(args.config), args.db, tuple(args.service or SERVICES), args.dry_run)
+    except (Exception, SystemExit) as exc:        # noqa: BLE001 - the slot is used up: somebody has to know
+        traceback.print_exc()
+        if not args.dry_run:
+            tell_failure(raw, 'ตรวจไม่สำเร็จ', f'การตรวจหยุดเพราะข้อผิดพลาด: {exc}')
+        return 2
     if not args.dry_run and not args.scheduled:
         cloud_settings.mark_done([], args.config)        # records last_run for a manual run
     return code

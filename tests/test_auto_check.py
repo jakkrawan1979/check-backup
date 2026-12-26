@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.parse
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -312,6 +313,36 @@ class AutoCheckTest(unittest.TestCase):
         doc = self.history()
         self.assertEqual(doc['state'], 'incomplete')
         self.assertIn('Wasabi: อ่านรายชื่อ bucket ไม่ได้', doc['error'])
+
+    def test_failure_while_saving_is_reported_and_other_services_continue(self):
+        sent = []
+
+        def opener(request, timeout=None):
+            sent.append(json.loads(request.data)['content'])
+            return io.BytesIO(b'')
+
+        self.config['notify'] = {'discord': {'webhook_env': 'HOOK'}}
+        env = dict(self.env, HOOK='https://discord.com/api/webhooks/1/x')
+        with mock.patch.object(cac, 'write_ledger', side_effect=sqlite3.OperationalError('database is locked')):
+            code, out = self.run_check(environ=env, notify_opener=opener)
+        self.assertEqual(code, 1)
+        self.assertIn('database is locked', out)
+        self.assertIn('ตรวจไม่ครบ', sent[0])
+        self.assertIn('database is locked', sent[0])
+        with mock.patch.object(cac, 'check_targets', side_effect=ValueError('boom')):
+            code, out = self.run_check(environ=env, notify_opener=opener)
+        self.assertEqual(code, 1)
+        self.assertIn('boom', sent[-1])
+
+    def test_crash_before_the_check_is_reported(self):
+        path = self.dir / 'auto_check.json'
+        path.write_text(json.dumps({'targets': {}, 'notify': {'discord': {'webhook_env': 'HOOK'}}}))
+        with mock.patch.object(cac.cloud_notify, 'announce', return_value=['discord']) as announce, \
+                mock.patch('sys.stderr', new_callable=io.StringIO):
+            code = cac.main([str(self.db), '--config', str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn('ตรวจไม่สำเร็จ', announce.call_args[0][1])
+        self.assertIn('no service is configured', announce.call_args[0][2])
 
     def test_check_folder_setting(self):
         self.assertEqual(cac.check_folder('cloud-backup', {}), '$BACKUP')

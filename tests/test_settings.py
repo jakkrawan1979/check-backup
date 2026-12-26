@@ -209,6 +209,24 @@ class SettingsWebTest(unittest.TestCase):
         self.request('/settings', self.form(discord_url='', discord_clear='1'), origin=self.base)
         self.assertEqual(cloud_settings.read_env()['DISCORD_WEBHOOK_URL'], '')
 
+    def test_saved_smtp_password_is_not_sent_to_a_new_server(self):
+        self.assertEqual(self.request('/settings', self.form())[0], 303)
+        before = (cloud_settings.CONFIG.read_text(), cloud_settings.ENV_FILE.read_text())
+        for change in ({'smtp_host': 'other.example.net'}, {'smtp_port': '2525'}, {'smtp_security': 'none'}):
+            status, _, body = self.request('/settings', self.form(smtp_password='', **change))
+            self.assertEqual(status, 400, change)
+            self.assertIn('ใส่ SMTP password อีกครั้ง', body)
+            self.assertEqual((cloud_settings.CONFIG.read_text(), cloud_settings.ENV_FILE.read_text()), before)
+        # same server: blank keeps it; new server with the password typed again: accepted
+        self.assertEqual(self.request('/settings', self.form(smtp_password='', smtp_to='b@example.com'))[0], 303)
+        self.assertEqual(cloud_settings.read_env()['SMTP_PASSWORD'], 'pw secret')
+        self.assertEqual(self.request('/settings', self.form(smtp_host='other.example.net', smtp_password='new'))[0], 303)
+        self.assertEqual(cloud_settings.read_env()['SMTP_PASSWORD'], 'new')
+        # e-mail switched off, then on again for another server: the stored password is not reused
+        self.assertEqual(self.request('/settings', self.form(smtp_host='', smtp_password=''))[0], 303)
+        status, _, _ = self.request('/settings', self.form(smtp_host='third.example.net', smtp_password=''))
+        self.assertEqual(status, 400)
+
     def test_record_ledger_switch(self):
         _, _, page = self.request('/')
         self.assertEqual(len(re.findall(r'name="record" value="cloud-(server|backup)" checked', page)), 2)

@@ -120,7 +120,7 @@ def section(notice=None):
 <label>Port<input name="smtp_port" inputmode="numeric" maxlength="5" value="{_h(email.get("port", 587))}"></label>
 <label>การเข้ารหัส<select name="smtp_security">{sec_opts}</select></label>
 <label>SMTP user<input name="smtp_user" maxlength="200" value="{_h(env.get("SMTP_USER"))}" autocomplete="off"></label>
-<label>Password / App password <small>{"ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม" if pw_set else ""}</small>
+<label>Password / App password <small>{"ตั้งไว้แล้ว — เว้นว่างได้ถ้าไม่เปลี่ยน server / port / การเข้ารหัส" if pw_set else ""}</small>
 <input type="password" name="smtp_password" maxlength="200" autocomplete="new-password" placeholder="{"••••••••" if pw_set else ""}"></label>
 <label>ผู้ส่ง (From)<input name="smtp_from" maxlength="200" value="{_h(email.get("from"))}" placeholder="Cloud Check &lt;me@example.com&gt;"></label>
 <label class="wide">ผู้รับ <small>(คั่นด้วย , )</small><input name="smtp_to" maxlength="1000" value="{_h(", ".join(email.get("to") or []))}" placeholder="ops@example.com, boss@example.com"></label>
@@ -169,10 +169,18 @@ def apply(data):
     elif not hook:
         hook = env.get('DISCORD_WEBHOOK_URL', '')
     user, password = one('smtp_user'), (data.get('smtp_password', [''])[0] or '')
+    typed = bool(password)
     if not password:
         password = env.get('SMTP_PASSWORD', '')
     email = cloud_settings.clean_email(one('smtp_host'), one('smtp_port'), one('smtp_security') or 'starttls',
                                        one('smtp_from'), one('smtp_to'), user, password)
+    if email and password and not typed:
+        # the stored password is only reused for the server it was saved for: otherwise anyone who can open
+        # this page could point the settings at their own server and receive it
+        saved = (config.get('notify') or {}).get('email') or {}
+        if any(saved.get(k) != email[k] for k in ('host', 'port', 'security')):
+            raise cloud_settings.SettingsError(
+                'เปลี่ยน SMTP server, port หรือการเข้ารหัส ต้องใส่ SMTP password อีกครั้ง — ยังไม่ได้บันทึกอะไร')
     if one('folder_form'):
         for svc, target in (config.get('targets') or {}).items():
             if isinstance(target, dict) and f'folder_{svc}' in data:
