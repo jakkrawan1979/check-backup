@@ -13,6 +13,7 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
   `sudo -u deploy python3 /home/deploy/cloud-check/cloud_providers.py --keys <id>` (read-only keys; stored in
   `auto-check.env`, mode 600). Changing a provider's endpoint or deleting it removes its keys. A provider without
   keys is skipped; one that cannot be read marks the day incomplete.
+  Step-by-step guide (Thai, PDF): [docs/guide-cloud-providers.pdf](docs/guide-cloud-providers.pdf).
 - **IDrive e2 checks the `$BACKUP` folder where there is one**: if a Cloud-Backup customer's bucket (or customer
   folder) has a `$BACKUP/` folder, only the files inside it are checked (newest file, age, size, files of the
   day) and the result ends with `· $BACKUP`; buckets without it are checked as before. Change the folder name, or
