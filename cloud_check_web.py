@@ -201,6 +201,8 @@ def _attention(results, unchecked, day=None, notice=None):
 
 def _auto_tables(results, query, day=None):
     notes = cloud_followup.notes(day) if day else {}
+    groups = cloud_customer_web.groups()
+    shown = []
     tables = []
     for (service, label), item in results:
         rows = []
@@ -208,21 +210,24 @@ def _auto_tables(results, query, day=None):
             ok = r.get('status') == 'pass'
             detail = r.get('detail') if ok else r.get('reason')
             entry = None if ok or day is None else notes.get((service, str(r.get('serial', '')), day.isoformat()))
-            rows.append(f'<tr id="r-{service}-{i}" data-status="{"pass" if ok else "fail"}">'
+            group = groups.get((service, str(r.get('serial', ''))), '')
+            shown.append(group)
+            rows.append(f'<tr id="r-{service}-{i}" data-status="{"pass" if ok else "fail"}" data-group="{esc(group)}">'
                         f'<td>{esc(str(r.get("serial", "")))}</td><td class="wrap-any">{esc(str(r.get("name", "")))}</td>'
+                        f'<td>{esc(group) or "-"}</td>'
                         f'<td><span class="badge {"pass" if ok else "fail"}">{"ผ่าน" if ok else "ไม่ผ่าน"}</span></td>'
                         f'<td class="wrap-any">{esc(str(detail or ""))}'
                         f'{cloud_followup.badge(entry, service, str(r.get("serial", "")), day) if entry else ""}</td></tr>')
         empty = 'ไม่มีรายการที่ตรงกับตัวกรอง' if rows else 'ยังไม่มีผลตรวจของบริการนี้ในวันนี้'
         tables.append(f'''<div class="service-table"><h3>{label}</h3><div class="tablewrap"><table>
-<thead><tr><th>รหัส</th><th>ลูกค้า</th><th>ผล</th><th>รายละเอียด</th></tr></thead><tbody>{"".join(rows)}</tbody></table>
+<thead><tr><th>รหัส</th><th>ลูกค้า</th><th>กลุ่ม</th><th>ผล</th><th>รายละเอียด</th></tr></thead><tbody>{"".join(rows)}</tbody></table>
 <p class="noresult" {"hidden" if rows else ""}>{empty}</p></div></div>''')
     return f'''<section id="daily" class="panel">
 <div class="toolbar" data-filter-for="auto-tables"><label class="sr-only" for="auto-q">ค้นหารหัสหรือลูกค้า</label>
 <input type="search" id="auto-q" placeholder="ค้นหา Serial หรือชื่อลูกค้า" value="{esc(query, quote=True)}">
 <div class="pills" role="group" aria-label="กรองผล"><button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button>
 <button type="button" data-mode="fail" aria-pressed="false">ไม่ผ่าน</button><button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button></div>
-<span data-count class="count"></span></div>
+{cloud_job_web.group_select(shown)}<span data-count class="count"></span></div>
 <div id="auto-tables">{"".join(tables)}</div></section>'''
 
 
@@ -315,7 +320,8 @@ def _customers(iso, statuses, master, notice):
         f'<a class="btn btn-quiet btn-xs" href="{esc(cloud_customer_detail.link(r[0], r[1], iso))}">รายละเอียด</a> '
         + cloud_customer_web.edit_button(*r, bucket=maps.get(r[0], {}).get(r[1], ''), extra=extra.get((r[0], r[1]))))
     return (cloud_job_web.customers_section(iso, statuses, master, actions, cloud_customer_web.toolbar(iso, notice),
-                                            link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso))
+                                            link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso),
+                                            groups=cloud_customer_web.groups())
             + cloud_customer_web.dialog(iso))
 
 

@@ -4,6 +4,12 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Customer groups (กลุ่ม)**: CS-L, CS-M, CS-S, CS-MN or your own name, set in the edit dialog. A Cloud-Server
+  customer without one gets `CS-<size>` from the master list. The result table and the customer list can be
+  filtered by group.
+- **ลบถาวร**: in *ลูกค้าที่ลบแล้ว*. Removes the name, address, group, notes and bucket mapping; past results and ledger
+  rows stay. It cannot be undone on the page (daily backups keep a copy for 30 days), and importing an old SQL dump
+  that still lists the customer adds them again.
 - **Huawei OBS preset** (`https://obs.<region>.myhuaweicloud.com`, virtual-hosted). Add it on the settings page, then
   store the AK / SK on the VM with `cloud_providers.py --keys <id>` (leave Session Token empty; use a permanent,
   read-only key). Use one entry per region. File listings from storages without ListObjectsV2 are now paged too.

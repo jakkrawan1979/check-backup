@@ -28,6 +28,11 @@ DETAILS_SCHEMA = '''CREATE TABLE IF NOT EXISTS customer_details (
  service TEXT NOT NULL, serial TEXT NOT NULL, items TEXT NOT NULL DEFAULT '', retention TEXT NOT NULL DEFAULT '',
  note TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (service, serial)
 );'''
+GROUPS = ('CS-L', 'CS-M', 'CS-S', 'CS-MN')          # suggestions; another name can be typed
+GROUP_RE = re.compile(r'^[A-Za-z0-9ก-๙][A-Za-z0-9ก-๙ ._-]{0,19}$')
+GROUP_SCHEMA = '''CREATE TABLE IF NOT EXISTS customer_groups (
+ service TEXT NOT NULL, serial TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (service, serial)
+);'''
 Error = cloud_settings.SettingsError
 
 
@@ -65,6 +70,33 @@ def extra_info(service=None, serial=None):
                 for r in db.execute(sql, args)}
 
 
+def stored_groups():
+    """{(service, serial): group} as chosen on the web page."""
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        return {}
+    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_groups'").fetchone():
+            return {}
+        return {(r[0], r[1]): r[2] for r in db.execute('SELECT service,serial,name FROM customer_groups')}
+
+
+def groups():
+    """{(service, serial): group}: the chosen one, else CS-<size> for a Cloud-Server customer of size S/M/L/MN."""
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        return {}
+    out = {}
+    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customers'").fetchone():
+            for serial, size in db.execute("SELECT serial,size FROM customers WHERE service='cloud-server'"):
+                name = f'CS-{(size or "").strip().upper()}'
+                if name in GROUPS:
+                    out[('cloud-server', serial)] = name
+    out.update(stored_groups())
+    return out
+
+
 def deleted():
     """Hidden customers: [(service, serial, company)]."""
     db_path = cloud_job_web.DB
@@ -81,6 +113,7 @@ def edit_button(service, serial, accid, company, add1, add2, size, bucket='', ex
     extra = extra or {}
     data = json.dumps({'service': service, 'serial': serial, 'accid': accid, 'company': company,
                        'add_1': add1, 'add_2': add2, 'size': size, 'bucket': bucket,
+                       'group': stored_groups().get((service, serial), ''),
                        **{k: extra.get(k, '') for k, _l, _n in EXTRA}}, ensure_ascii=False)
     return (f'<button type="button" class="btn btn-quiet btn-xs" data-cust-edit="{_h(data)}" '
             f'aria-label="แก้ไข {_h(serial)}">แก้ไข</button>')
@@ -95,13 +128,15 @@ def toolbar(day, notice=None):
         items = ''.join(
             f'<li><span><b>{_h(serial)}</b> {_h(company)} <small>({cloud_job_web.SERVICES.get(svc, _h(svc))})</small></span>'
             f'<form method="post" action="/customers"><input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
-            f'<input type="hidden" name="date" value="{_h(day)}"><input type="hidden" name="action" value="restore">'
+            f'<input type="hidden" name="date" value="{_h(day)}">'
             f'<input type="hidden" name="service" value="{_h(svc)}"><input type="hidden" name="serial" value="{_h(serial)}">'
-            f'<button class="btn btn-quiet btn-xs">กู้คืน</button></form></li>' for svc, serial, company in gone)
+            f'<span class="cust-gone"><button class="btn btn-quiet btn-xs" name="action" value="restore">กู้คืน</button>'
+            f'<button class="btn btn-danger btn-xs" name="action" value="purge" data-cust-purge="{_h(serial)}">ลบถาวร</button>'
+            f'</span></form></li>' for svc, serial, company in gone)
         restore = (f'<details class="cust-deleted"><summary>ลูกค้าที่ลบแล้ว ({len(gone)})</summary>'
                    f'<ul>{items}</ul></details>')
     return (f'{message}<div class="cust-bar no-print"><button type="button" class="btn btn-teal btn-sm" data-cust-add>'
-            f'+ เพิ่มลูกค้า</button><small>ลบแล้วกู้คืนได้ · การตรวจอัตโนมัติใช้รายชื่อนี้ตั้งแต่รอบถัดไป</small>'
+            f'+ เพิ่มลูกค้า</button><small>ลบแล้วกู้คืนได้จนกว่าจะลบถาวร · การตรวจอัตโนมัติใช้รายชื่อนี้ตั้งแต่รอบถัดไป</small>'
             f'{restore}</div>')
 
 
@@ -122,6 +157,9 @@ def dialog(day, back=''):
 {fields}
 <label class="wide">ข้อมูลที่สำรอง <small>(เช่น ชื่อฐานข้อมูล โปรแกรม โฟลเดอร์ · บรรทัดละรายการ)</small>
 <textarea name="items" rows="3" maxlength="1000" placeholder="เช่น ฐานข้อมูล Express (MSSQL)&#10;โฟลเดอร์ D:\\Data"></textarea></label>
+<label class="wide">กลุ่ม <small>(เลือกหรือพิมพ์เอง · เว้นว่าง = Cloud-Server ใช้ CS-ตามขนาด)</small>
+<input name="group" maxlength="20" list="cust-groups" placeholder="เช่น CS-L" autocomplete="off">
+<datalist id="cust-groups">{"".join(f'<option value="{_h(g)}">{_h(g)}</option>' for g in sorted(set(GROUPS) | set(stored_groups().values())))}</datalist></label>
 <label>ระยะเวลาเก็บ<input name="retention" maxlength="100" placeholder="เช่น 30 วัน"></label>
 <label>หมายเหตุ<input name="note" maxlength="500"></label>
 <label class="wide">Bucket <small>(ถ้าชื่อ bucket ไม่มี Serial เช่น cs.wak หรือ bucket/โฟลเดอร์ · เว้นว่าง = หาเอง)</small>
@@ -173,6 +211,7 @@ def apply(data):
     with closing(sqlite3.connect(db_path)) as db, db:
         db.executescript(cloud_customer_import.SCHEMA)
         db.executescript(DETAILS_SCHEMA)
+        db.executescript(GROUP_SCHEMA)
         row = db.execute('SELECT active FROM customers WHERE service=? AND serial=?', (service, serial)).fetchone()
         if action in ('delete', 'restore'):
             if action == 'delete':
@@ -185,6 +224,15 @@ def apply(data):
                        (0 if action == 'delete' else 1, _stamp(), service, serial))
             return (f'ลบ {serial} แล้ว — กู้คืนได้จาก “ลูกค้าที่ลบแล้ว”' if action == 'delete'
                     else f'กู้คืน {serial} แล้ว')
+        if action == 'purge':
+            if not row:
+                raise Error(f'ไม่พบลูกค้า {serial}')
+            if row[0]:
+                raise Error(f'ต้อง “ลบลูกค้า” {serial} ก่อน จึงจะลบถาวรได้')
+            for table in ('customers', 'customer_details', 'customer_groups'):
+                db.execute(f'DELETE FROM {table} WHERE service=? AND serial=?', (service, serial))
+            _set_bucket(service, serial, '')
+            return f'ลบ {serial} ถาวรแล้ว (ประวัติผลตรวจเดิมยังอยู่)'
         if action != 'save':
             raise Error('คำสั่งไม่ถูกต้อง')
         values = {}
@@ -202,6 +250,10 @@ def apply(data):
             extra[key] = value
         if not values['company']:
             raise Error('ต้องใส่ชื่อลูกค้า')
+        group = re.sub(r'\s+', ' ', one('group'))
+        if group and not GROUP_RE.match(group):
+            raise Error(f'กลุ่ม “{group}” ไม่ถูกต้อง ใช้ตัวอักษร ตัวเลข . _ - และเว้นวรรค ไม่เกิน 20 ตัว')
+        group = next((g for g in GROUPS if g.lower() == group.lower()), group)
         bucket = one('bucket')
         if bucket and not BUCKET_RE.match(bucket):
             raise Error(f'Bucket “{bucket}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
@@ -218,6 +270,9 @@ def apply(data):
             db.execute('DELETE FROM customer_details WHERE service=? AND serial=?', (service, serial))
             db.execute('UPDATE customer_details SET service=?, serial=? WHERE service=? AND serial=?',
                        (service, serial, orig_service, orig_serial))
+            db.execute('DELETE FROM customer_groups WHERE service=? AND serial=?', (service, serial))
+            db.execute('UPDATE customer_groups SET service=?, serial=? WHERE service=? AND serial=?',
+                       (service, serial, orig_service, orig_serial))
         elif not editing and row and row[0]:
             raise Error(f'มีลูกค้า Serial {serial} ใน{cloud_job_web.SERVICES[service]}อยู่แล้ว — กด “แก้ไข” ที่แถวนั้นแทน')
         db.execute('''INSERT INTO customers VALUES (?,?,?,?,?,?,?,1,?)
@@ -229,6 +284,9 @@ def apply(data):
             ON CONFLICT(service,serial) DO UPDATE SET items=excluded.items, retention=excluded.retention,
             note=excluded.note, updated_at=excluded.updated_at''',
                    (service, serial, extra['items'], extra['retention'], extra['note'], _stamp()[4:]))
+        db.execute('DELETE FROM customer_groups WHERE service=? AND serial=?', (service, serial))
+        if group:
+            db.execute('INSERT INTO customer_groups VALUES (?,?,?)', (service, serial, group))
         old = orig_serial if editing and orig_service == service and orig_serial != serial else None
         if editing and orig_service != service:
             _set_bucket(orig_service, orig_serial, '')
@@ -252,7 +310,7 @@ def handle_post(handler, send_error_page):
     if re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
         query = {'date': day, **query}
     one = lambda k: (data.get(k, [''])[0] or '').strip()      # noqa: E731
-    if one('back') == 'customer' and one('action') != 'delete':
+    if one('back') == 'customer' and one('action') not in ('delete', 'purge'):
         location = '/customer?' + urlencode({'service': one('service'), 'serial': one('serial'), **query})
     else:
         location = '/?' + urlencode(query) + '#customers'

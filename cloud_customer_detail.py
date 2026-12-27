@@ -121,6 +121,7 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
             .replace('btn-xs', 'btn-sm').replace('>แก้ไข<', '>แก้ไขข้อมูล<') if row and active else '')
     gone = '' if active else '<span class="badge none">ลบออกจากแฟ้มหลักแล้ว</span>'
     address = ' '.join(x for x in (add1, add2) if x)
+    group = cloud_customer_web.groups().get((service, serial), '')
 
     # what is backed up (typed in)
     if any(extra.get(k) for k in ('items', 'retention', 'note')):
@@ -225,7 +226,7 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
 <p class="crumb no-print"><a href="{back}">{icon_back} กลับไปแฟ้มหลักลูกค้า</a></p>
 <section class="panel customer-head">{message}
 <div class="customer-title"><div><p class="eyebrow">{label} · Serial {_h(serial)}</p><h1>{_h(company) or _h(serial)}</h1>
-<p class="count">{" · ".join(_h(x) for x in (f"รหัสบัญชี {accid}" if accid else "", f"ขนาด {size}" if size else "", address) if x)}</p></div>
+<p class="count">{" · ".join(_h(x) for x in (f"รหัสบัญชี {accid}" if accid else "", f"กลุ่ม {group}" if group else "", f"ขนาด {size}" if size else "", address) if x)}</p></div>
 <div class="customer-actions no-print">{gone}{edit}<a class="btn btn-quiet btn-sm" download href="/export.csv?{_h(urlencode({'report': 'customer', 'service': service, 'serial': serial, 'date': day.isoformat()}))}">CSV</a><button type="button" class="btn btn-quiet btn-sm" data-print-now>พิมพ์</button></div></div>
 </section>
 <div class="customer-grid">
