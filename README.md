@@ -4,6 +4,10 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Huawei OBS preset** (`https://obs.<region>.myhuaweicloud.com`, virtual-hosted). Add it on the settings page, then
+  store the AK / SK on the VM with `cloud_providers.py --keys <id>` (leave Session Token empty; use a permanent,
+  read-only key). Use one entry per region. File listings from storages without ListObjectsV2 are now paged too.
+  Not yet tested against a real OBS account.
 - **Warning when less arrived than usual (ได้น้อยกว่าปกติ)**: a customer that still passes but sent under 70 % of its
   usual number of files or bytes (median of up to 7 earlier days, at least 3 needed) is marked `⚠` in the result,
   the daily alert and the Discord / e-mail message, which is then sent even with "problems only". History written
@@ -18,7 +22,7 @@ Daily backup-check dashboard. Python standard library only — no Flask, no buil
   elsewhere to survive a lost disk. To restore: stop `cloud-check-web`, copy `jobs-YYYYMMDD.sqlite3` over
   `jobs.sqlite3`, start it again.
 - **Other cloud providers (ผู้ให้บริการ cloud อื่น)**: settings page → ผู้ให้บริการ cloud อื่น. Add any S3-compatible
-  storage (Wasabi, Backblaze B2, Cloudflare R2, DigitalOcean Spaces, Akamai/Linode, another AWS or IDrive e2
+  storage (Huawei OBS, Wasabi, Backblaze B2, Cloudflare R2, DigitalOcean Spaces, Akamai/Linode, another AWS or IDrive e2
   account, MinIO): pick a preset (fills the endpoint and region), the customer group it holds (Cloud-Server or
   Cloud-Backup), enable it, and test the connection. Buckets are matched to customers by serial as before; a
   customer passes when a fresh backup is found in any of its group's storages, and buckets of other providers are

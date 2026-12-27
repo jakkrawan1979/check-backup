@@ -39,6 +39,8 @@ PRESETS = {
     'spaces': ('DigitalOcean Spaces', 'https://{region}.digitaloceanspaces.com', 'sgp1', 'path', 'region เช่น sgp1, nyc3'),
     'linode': ('Akamai / Linode', 'https://{region}.linodeobjects.com', 'ap-south-1', 'path', 'region เช่น ap-south-1'),
     'aws': ('AWS S3 (บัญชีอื่น)', 'https://s3.{region}.amazonaws.com', 'ap-southeast-1', 'virtual', 'region เช่น ap-southeast-1'),
+    'huawei': ('Huawei OBS', 'https://obs.{region}.myhuaweicloud.com', 'ap-southeast-2', 'virtual',
+               'region เช่น ap-southeast-2 (กรุงเทพฯ), ap-southeast-3 (สิงคโปร์)'),
     'idrive': ('IDrive e2 (บัญชีอื่น)', 'https://xxxx.idrivee2-00.com', 'us-east-1', 'path', 'ใส่ endpoint จากหน้า IDrive e2'),
     'custom': ('S3-compatible อื่น ๆ (MinIO ฯลฯ)', 'https://', 'us-east-1', 'path', 'ใส่ endpoint ของผู้ให้บริการ'),
 }

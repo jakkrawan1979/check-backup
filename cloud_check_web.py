@@ -89,7 +89,7 @@ def _navbar(day=None):
 <a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
 <a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a>
 <a href="#settings">ตั้งค่าเวลาและแจ้งเตือน<small>เวลาตรวจ · Discord · อีเมล</small></a>
-<a href="#providers">ผู้ให้บริการ cloud อื่น<small>Wasabi · B2 · R2 · S3-compatible</small></a></div></details>
+<a href="#providers">ผู้ให้บริการ cloud อื่น<small>Huawei OBS · Wasabi · B2 · R2 · S3-compatible</small></a></div></details>
 <a href="#customers">ลูกค้า</a></nav>
 {cloud_alerts.bell(today_bkk(), thai_date, ICON['bell'])}
 <details class="dropdown csv-menu"><summary class="btn btn-quiet btn-sm" aria-label="ดาวน์โหลด CSV">{ICON['download']}<span class="lbl"> CSV</span></summary>
