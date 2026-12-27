@@ -86,7 +86,7 @@ _JS = r'''
     const dlg = $('#cust-dlg');
     if (!dlg) return;
     const f = $('form', dlg);
-    const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'bucket', 'items', 'retention', 'note'];
+    const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'group', 'bucket', 'items', 'retention', 'note'];
     const open = c => {
       f.reset();
       const edit = !!c;
@@ -104,6 +104,9 @@ _JS = r'''
       try { open(JSON.parse(b.dataset.custEdit)); } catch (e) { open(null); }
     }));
     $('[data-cust-cancel]', dlg).addEventListener('click', () => dlg.close());
+    $$('[data-cust-purge]').forEach(b => b.addEventListener('click', e => {
+      if (!window.confirm('ลบ ' + b.dataset.custPurge + ' ถาวร?\nชื่อ ที่อยู่ กลุ่ม และหมายเหตุจะหายและกู้คืนจากหน้าเว็บไม่ได้ (ประวัติผลตรวจยังอยู่)')) e.preventDefault();
+    }));
     $('[data-cust-delete]', dlg).addEventListener('click', e => {
       if (!window.confirm('ลบ ' + f.elements.orig_serial.value + ' ออกจากแฟ้มหลัก?\n(ประวัติผลตรวจยังอยู่ และกู้คืนได้ภายหลัง)')) e.preventDefault();
     });
@@ -162,6 +165,7 @@ _JS = r'''
     const input = $('input[type=search]', bar);
     const pills = $$('.pills button', bar);
     const count = $('[data-count]', bar);
+    const group = $('[data-group-filter]', bar);
     let mode = 'all';
     const apply = () => {
       const q = (input ? input.value : '').trim().toLocaleLowerCase('th');
@@ -169,7 +173,8 @@ _JS = r'''
       $$('tbody tr[data-status]', scope).forEach(tr => {
         const okText = !q || tr.textContent.toLocaleLowerCase('th').includes(q);
         const okMode = mode === 'all' || tr.dataset.status === mode;
-        tr.hidden = !(okText && okMode);
+        const okGroup = !group || !group.value || tr.dataset.group === group.value;
+        tr.hidden = !(okText && okMode && okGroup);
         if (!tr.hidden) shown++;
       });
       $$('.service-table', scope).forEach(t => {
@@ -185,6 +190,7 @@ _JS = r'''
       apply();
     }));
     if (input) input.addEventListener('input', apply);
+    if (group) group.addEventListener('change', apply);
     apply();
   });
 

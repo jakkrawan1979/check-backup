@@ -84,6 +84,45 @@ class CustomerWebTest(unittest.TestCase):
                        orig_service='cloud-server', orig_serial='WA-TA-01'))
         self.assertEqual(self.buckets(), {})
 
+    def test_groups(self):
+        key = ('cloud-server', 'WA-TA-00')
+        self.assertEqual(ccw.groups()[key], 'CS-S')                        # from the size in the master list
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name', size='S',
+                       group=' cs-mn ', orig_service='cloud-server', orig_serial='WA-TA-00'))
+        self.assertEqual(ccw.groups()[key], 'CS-MN')
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-09', company='Old Name', size='L',
+                       group='CS-MN', orig_service='cloud-server', orig_serial='WA-TA-00'))       # renamed
+        self.assertEqual(ccw.groups(), {('cloud-server', 'WA-TA-09'): 'CS-MN'})
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-09', company='Old Name', size='L',
+                       group='', orig_service='cloud-server', orig_serial='WA-TA-09'))
+        self.assertEqual(ccw.groups(), {('cloud-server', 'WA-TA-09'): 'CS-L'})
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
+        self.assertNotIn(('cloud-backup', 'NEW-1'), ccw.groups())           # no group, no guess
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'กลุ่ม'):
+            ccw.apply(form(action='save', service='cloud-backup', serial='NEW-2', company='x', group='<b>'))
+        self.assertNotIn('NEW-2', [r[1] for r in self.rows()])
+
+    def test_permanent_delete(self):
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name', size='S',
+                       group='CS-M', note='secret', bucket='cs.wak', orig_service='cloud-server',
+                       orig_serial='WA-TA-00'))
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'ก่อน'):    # must be deleted the normal way first
+            ccw.apply(form(action='purge', service='cloud-server', serial='WA-TA-00'))
+        ccw.apply(form(action='delete', service='cloud-server', serial='WA-TA-00'))
+        self.assertIn('value="purge"', ccw.toolbar('2026-12-10'))
+        ccw.apply(form(action='purge', service='cloud-server', serial='WA-TA-00'))
+        self.assertEqual((self.rows(), ccw.deleted(), ccw.extra_info(), ccw.groups(), self.buckets()),
+                         ([], [], {}, {}, {}))
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'ไม่พบ'):
+            ccw.apply(form(action='purge', service='cloud-server', serial='WA-TA-00'))
+
+    def test_group_filter_on_the_page(self):
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        self.assertIn('data-group="CS-S"', page)
+        self.assertIn('<option value="CS-S">CS-S (1)</option>', page)
+        self.assertIn('<option value="CS-MN">CS-MN</option>', page)        # offered in the dialog
+
     def test_backed_up_data_and_detail_page(self):
         ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name',
                        items='MSSQL Express\r\n  Payroll   DB \n\n', retention='30 วัน', note='<i>x</i>',
