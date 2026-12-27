@@ -35,6 +35,46 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class OldListingTest(unittest.TestCase):
+    """Storages without ListObjectsV2 (Huawei OBS) answer in the old form: NextMarker / marker, no token."""
+
+    def client(self, keys, next_marker):
+        client = cloud_auto_check.Client('https://obs.ap-southeast-2.myhuaweicloud.com', 'ap-southeast-2',
+                                         'AK', 'SK', 'virtual')
+        seen = []
+
+        def pages(base, region, params):
+            seen.append(params.get('marker'))
+            start = keys.index(params['marker']) + 1 if params.get('marker') else 0
+            page, more = keys[start:start + 2], start + 2 < len(keys)
+            body = ''.join(f'<Contents><Key>{k}</Key><Size>1</Size>'
+                           '<LastModified>2026-12-10T00:00:00.000Z</LastModified></Contents>' for k in page)
+            tail = f'<NextMarker>{page[-1]}</NextMarker>' if more and next_marker else ''
+            return (f'<ListBucketResult><IsTruncated>{"true" if more else "false"}</IsTruncated>{tail}{body}'
+                    '</ListBucketResult>').encode()
+
+        client._get = pages
+        return client, seen
+
+    def test_all_pages_are_read(self):
+        keys = ['a', 'b', 'c', 'd', 'e']
+        for next_marker in (True, False):                    # NextMarker is optional in the old form
+            client, seen = self.client(keys, next_marker)
+            self.assertEqual([k for k, _, _ in client.objects('bk')], keys)
+            self.assertEqual(seen, [None, 'b', 'd'])
+
+    def test_a_listing_that_does_not_move_on_is_an_error(self):
+        client, _ = self.client(['a'], False)
+        client._get = lambda *a: b'<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>'
+        with self.assertRaises(cloud_auto_check.CheckError):
+            list(client.objects('bk'))
+
+    def test_huawei_preset(self):
+        p = cp.clean({'id': 'obs-1', 'preset': 'huawei', 'service': 'cloud-backup', 'url_style': 'virtual',
+                      'endpoint': 'https://obs.ap-southeast-2.myhuaweicloud.com'})
+        self.assertEqual((p['preset'], p['label'], p['region']), ('huawei', 'Huawei OBS', 'ap-southeast-2'))
+
+
 class CleanTest(unittest.TestCase):
     def test_valid_provider(self):
         p = cp.clean(GOOD)

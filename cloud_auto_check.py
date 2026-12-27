@@ -192,18 +192,25 @@ class Client:
         raise CheckError('มี bucket มากเกินไป')
 
     def _pages(self, bucket, params):
-        token = None
+        token = marker = None
         for _ in range(MAX_PAGES):
             query = dict(params, **{'list-type': '2', 'max-keys': '1000'})
             if token:
                 query['continuation-token'] = token
+            if marker:
+                query['marker'] = marker
             root, ns = self._bucket_get(bucket, query)
             yield root, ns
             if (root.findtext(f'{ns}IsTruncated') or '').lower() != 'true':
                 return
             token = root.findtext(f'{ns}NextContinuationToken')
-            if not token:
-                return
+            if not token:                   # no ListObjectsV2 (e.g. Huawei OBS): page on from the last name
+                last = root.findtext(f'{ns}NextMarker') or max(
+                    [c.findtext(f'{ns}Key') or '' for c in root.iter(f'{ns}Contents')]
+                    + [p.findtext(f'{ns}Prefix') or '' for p in root.iter(f'{ns}CommonPrefixes')], default='')
+                if not last or (marker and last <= marker):     # stopping here would silently miss files
+                    raise CheckError('อ่านรายการไฟล์หน้าถัดไปไม่ได้')
+                marker = last
         raise CheckError(f'มีไฟล์มากเกินกว่าจะตรวจได้ (> {MAX_PAGES * 1000:,})')
 
     def top_folders(self, bucket):
