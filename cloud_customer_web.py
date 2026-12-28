@@ -57,6 +57,20 @@ def mappings():
     return out
 
 
+def bucket_notes():
+    """{(service, serial): [(storage name, 'bucket[/folder]')]} of every bucket name typed for a customer."""
+    out = {}
+    for service, buckets in mappings().items():
+        for serial, value in buckets.items():
+            out.setdefault((service, serial), []).append((MAIN_STORAGE.get(service, service), value))
+    for (service, _sid), s in _extra_storages(cloud_settings.load_config()).items():
+        held = s['holder'].get(s['field'])
+        for serial, value in (held if isinstance(held, dict) else {}).items():
+            if isinstance(value, str):
+                out.setdefault((service, serial), []).append((s['name'], value))
+    return out
+
+
 def extra_info(service=None, serial=None):
     """{(service, serial): {'items', 'retention', 'note', 'updated_at'}} typed in on the web page."""
     db_path = cloud_job_web.DB

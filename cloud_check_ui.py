@@ -249,6 +249,7 @@ _JS = r'''
     const pills = $$('.pills button', bar);
     const count = $('[data-count]', bar);
     const group = $('[data-group-filter]', bar);
+    const store = $('[data-storage-filter]', bar);
     let mode = 'all';
     const press = c => pills.forEach(x => x.setAttribute('aria-pressed', String(x === c)));
     /* saving a customer reloads the page: keep the chosen group, status and search for this tab */
@@ -258,6 +259,7 @@ _JS = r'''
       try { old = JSON.parse(sessionStorage.getItem(keep)) || {}; } catch (e) {}
       if (input && old.q) input.value = old.q;
       if (group && Array.from(group.options).some(o => o.value === old.group)) group.value = old.group;
+      if (store && Array.from(store.options).some(o => o.value === old.store)) store.value = old.store;
       const pill = pills.find(c => c.dataset.mode === old.mode);
       if (pill) { mode = old.mode; press(pill); }
     }
@@ -268,7 +270,8 @@ _JS = r'''
         const okText = !q || tr.textContent.toLocaleLowerCase('th').includes(q);
         const okMode = mode === 'all' || tr.dataset.status === mode;
         const okGroup = !group || !group.value || tr.dataset.group === group.value;
-        tr.hidden = !(okText && okMode && okGroup);
+        const okStore = !store || !store.value || tr.dataset.storage === store.value;
+        tr.hidden = !(okText && okMode && okGroup && okStore);
         const tick = $('input[name=pick]', tr);
         if (tick && tr.hidden && tick.checked) tick.checked = false;   /* never act on a row that is out of sight */
         if (!tr.hidden) shown++;
@@ -282,7 +285,8 @@ _JS = r'''
       scope.dispatchEvent(new Event('filtered'));
       if (keep) {
         try {
-          sessionStorage.setItem(keep, JSON.stringify({ q: input ? input.value : '', mode, group: group ? group.value : '' }));
+          sessionStorage.setItem(keep, JSON.stringify({ q: input ? input.value : '', mode, group: group ? group.value : '',
+            store: store ? store.value : '' }));
         } catch (e) {}
       }
     };
@@ -293,6 +297,7 @@ _JS = r'''
     }));
     if (input) input.addEventListener('input', apply);
     if (group) group.addEventListener('change', apply);
+    if (store) store.addEventListener('change', apply);
     apply();
   });
 

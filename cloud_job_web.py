@@ -88,8 +88,18 @@ def group_select(names):
             f'{options}</select>')
 
 
+def storage_select(names):
+    """Filter by chosen storage; '' until some customer has one. '-' stands for "none chosen"."""
+    chosen = [n for n in names if n != '-']
+    if not chosen:
+        return ''
+    options = ''.join(f'<option value="{h(n)}">{h(n)} ({chosen.count(n)})</option>' for n in sorted(set(chosen)))
+    return (f'<select class="group-filter" data-storage-filter aria-label="กรองที่เก็บ"><option value="">ทุกที่เก็บ</option>'
+            f'{options}<option value="-">ยังไม่กำหนด ({len(names) - len(chosen)})</option></select>')
+
+
 def customers_section(day, statuses, master, actions=None, toolbar='', link=None, groups=None, paused=None,
-                      bulk='', storage=None):
+                      bulk='', storage=None, buckets=None):
     """Master-list table with each customer's status for `day`.
 
     `actions(row)` returns the HTML of the edit cell for one master row; `toolbar` goes above the tables.
@@ -98,7 +108,7 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
         return (f'<section id="customers" class="panel">{toolbar}<h3>แฟ้มหลักลูกค้า</h3>'
                 '<p class="lead">ยังไม่มีลูกค้าในแฟ้มหลัก — กด “เพิ่มลูกค้า” หรือนำเข้าด้วย <code>cloud_customer_import.py</code> '
                 'กับไฟล์ CLOUD-SERVER.sql และ CLOUD-BACKUP.sql ตามขั้นตอนใน README</p></section>')
-    groups, paused, storage = groups or {}, paused or {}, storage or {}
+    groups, paused, storage, buckets = groups or {}, paused or {}, storage or {}, buckets or {}
     tables = []
     for service, label in SERVICES.items():
         rows = []
@@ -107,15 +117,17 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
                 continue
             stop = paused.get((service, serial))
             state = 'paused' if stop else statuses.get((service, serial), 'none')
-            where = (f'<br><small class="count">ที่เก็บ: {h(storage[(service, serial)])}</small>'
-                     if (service, serial) in storage else '')
+            chosen = storage.get((service, serial), '')
+            where = f'<br><small class="count">ที่เก็บ: {h(chosen)}</small>' if chosen else ''
+            where += ''.join(f'<br><small class="count">{"Bucket" if name == chosen else "Bucket ที่ " + h(name)}: '
+                             f'{h(value)}</small>' for name, value in buckets.get((service, serial), []))
             why = f'<br><small class="count">{h(stop[0])}</small>' if stop and stop[0] else ''
             tick = (f'<td class="pick no-print"><input type="checkbox" name="pick" form="cust-bulk" '
                     f'value="{h(service)}|{h(serial)}" aria-label="เลือก {h(serial)}"></td>') if bulk else ''
             cls, text = STATUS_LABEL[state]
             serial_cell = f'<a href="{h(link(service, serial))}">{h(serial)}</a>' if link else h(serial)
             group = groups.get((service, serial), '')
-            rows.append(f'<tr data-status="{state}" data-group="{h(group)}">{tick}<td>{serial_cell}</td><td>{h(accid)}</td>'
+            rows.append(f'<tr data-status="{state}" data-group="{h(group)}" data-storage="{h(chosen or "-")}">{tick}<td>{serial_cell}</td><td>{h(accid)}</td>'
                         f'<td class="wrap-any">{h(company)}{where}</td><td>{h(group) or "-"}</td><td>{h(size) or "-"}</td>'
                         f'<td><span class="badge {cls}">{text}</span>{why}</td>'
                         f'<td class="wrap-any">{h(" ".join(x for x in (add1, add2) if x))}</td>'
@@ -131,7 +143,7 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
 <div class="pills" role="group" aria-label="กรองสถานะ"><button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button>
 <button type="button" data-mode="fail" aria-pressed="false">ไม่ผ่าน</button><button type="button" data-mode="none" aria-pressed="false">ยังไม่ตรวจ</button>
 <button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button><button type="button" data-mode="paused" aria-pressed="false">หยุดตรวจ</button></div>
-{group_select([groups.get((s, n), '') for s, n, *_ in master])}<span data-count class="count"></span></div>
+{group_select([groups.get((s, n), '') for s, n, *_ in master])}{storage_select([storage.get((s, n), '-') for s, n, *_ in master])}<span data-count class="count"></span></div>
 {bulk}<div id="customer-tables">{"".join(tables)}</div></section>'''
 
 
