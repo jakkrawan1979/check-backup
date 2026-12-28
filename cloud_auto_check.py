@@ -353,6 +353,20 @@ def load_config(path):
     return config
 
 
+PAUSE_SCHEMA = '''CREATE TABLE IF NOT EXISTS customer_paused (
+ service TEXT NOT NULL, serial TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', since TEXT NOT NULL,
+ PRIMARY KEY (service, serial)
+);'''
+
+
+def paused_serials(db_path, service):
+    """Customers the web page has set to "do not check"."""
+    with closing(sqlite3.connect(f'file:{Path(db_path).resolve()}?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_paused'").fetchone():
+            return set()
+        return {r[0] for r in db.execute('SELECT serial FROM customer_paused WHERE service=?', (service,))}
+
+
 def master_list(db_path, service):
     if not Path(db_path).is_file():
         raise CheckError(f'ไม่พบฐานข้อมูล {db_path}')
@@ -461,6 +475,7 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
     """
     try:
         customers = master_list(db_path, service)
+        paused = paused_serials(db_path, service)
     except (CheckError, sqlite3.Error) as exc:
         return [], {}, str(exc), [], []
     if not customers:
@@ -498,8 +513,12 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
         unmatched += [shown(b) for b in free]
     if not working:
         return [], {}, ' · '.join(failures) or 'ไม่มีที่เก็บข้อมูลที่ตรวจได้', [], notes
+    skipped = [s for s, _ in customers if s in paused]
+    if skipped:
+        notes.append(f'หยุดตรวจ {len(skipped)} ราย: {", ".join(skipped)}')
+    checked = [c for c in customers if c[0] not in paused]
     rows, details, errors = [], {}, 0
-    for serial, company in customers:
+    for serial, company in checked:
         if not spots[serial]:
             text = 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'
             if unreadable:                  # it may be inside one of these: say so instead of "there is none"
@@ -532,7 +551,7 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
         rows.append((serial, company, status, text))
         details[serial] = found
     error = ' · '.join(failures) or None            # a storage that could not be read: results are incomplete
-    if not error and errors and errors == sum(1 for s, _ in customers if spots[s]):
+    if not error and errors and errors == sum(1 for s, _ in checked if spots[s]):
         error = f'ตรวจไม่ได้ทุก bucket — {next(r[3] for r in rows if r[3].startswith("ตรวจไม่ได้"))}'
     return rows, details, error, unmatched, notes
 

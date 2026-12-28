@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from urllib.parse import urlencode
 
+import cloud_auto_check
 import cloud_customer_import
 import cloud_job_web
 import cloud_settings
@@ -68,6 +69,59 @@ def extra_info(service=None, serial=None):
             sql, args = sql + ' WHERE service=? AND serial=?', (service, serial)
         return {(r[0], r[1]): dict(zip(('items', 'retention', 'note', 'updated_at'), r[2:]))
                 for r in db.execute(sql, args)}
+
+
+def paused():
+    """{(service, serial): (reason, since)} of customers that are not checked."""
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        return {}
+    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_paused'").fetchone():
+            return {}
+        return {(r[0], r[1]): (r[2], r[3]) for r in db.execute('SELECT service,serial,reason,since FROM customer_paused')}
+
+
+def bulk_bar(day):
+    """Pause / resume the ticked customers. The row checkboxes belong to this form through form="cust-bulk"."""
+    return (f'<form method="post" action="/customers" id="cust-bulk" class="cust-bulk no-print">'
+            f'<input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
+            f'<input type="hidden" name="date" value="{_h(day)}">'
+            f'<label class="pick-all"><input type="checkbox" data-pick-all> เลือกทั้งหมด</label>'
+            f'<span class="count" data-pick-count>เลือก 0 ราย</span>'
+            f'<input name="reason" maxlength="200" placeholder="เหตุผล เช่น ย้ายระบบ (ไม่ใส่ก็ได้)" aria-label="เหตุผลที่หยุดตรวจ">'
+            f'<button class="btn btn-danger btn-sm" name="action" value="pause">หยุดตรวจ</button>'
+            f'<button class="btn btn-quiet btn-sm" name="action" value="resume">ตรวจต่อ</button></form>')
+
+
+def _set_paused(data, pause):
+    picks = []
+    for value in data.get('pick', []):
+        service, sep, serial = value.partition('|')
+        if not sep or service not in cloud_job_web.SERVICES or not SERIAL_RE.match(serial):
+            raise Error('รายการที่เลือกไม่ถูกต้อง')
+        picks.append((service, serial))
+    if not picks:
+        raise Error('ยังไม่ได้เลือกลูกค้า — ติ๊กช่องหน้ารายชื่อ หรือกด “เลือกทั้งหมด”')
+    reason = re.sub(r'\s+', ' ', (data.get('reason', [''])[0] or '').strip())
+    if len(reason) > 200:
+        raise Error('เหตุผลยาวเกิน 200 ตัวอักษร')
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        raise Error('ไม่พบฐานข้อมูล jobs.sqlite3')
+    with closing(sqlite3.connect(db_path)) as db, db:          # all of them or none
+        db.executescript(cloud_customer_import.SCHEMA)
+        db.executescript(cloud_auto_check.PAUSE_SCHEMA)
+        for service, serial in picks:
+            if not db.execute('SELECT 1 FROM customers WHERE service=? AND serial=? AND active=1',
+                              (service, serial)).fetchone():
+                raise Error(f'ไม่พบลูกค้า {serial}')
+            if pause:
+                db.execute('INSERT OR REPLACE INTO customer_paused VALUES (?,?,?,?)',
+                           (service, serial, reason, datetime.now(BKK).date().isoformat()))
+            else:
+                db.execute('DELETE FROM customer_paused WHERE service=? AND serial=?', (service, serial))
+    return f'{"หยุดตรวจ" if pause else "กลับมาตรวจ"} {len(picks)} รายแล้ว — มีผลตั้งแต่การตรวจรอบถัดไป'
 
 
 def stored_groups():
@@ -201,6 +255,8 @@ def apply(data):
     """Validate and store one change. Returns the Thai message shown after the redirect."""
     one = lambda k: (data.get(k, [''])[0] or '').strip()      # noqa: E731
     action, service, serial = one('action'), one('service'), one('serial')
+    if action in ('pause', 'resume'):
+        return _set_paused(data, action == 'pause')
     if service not in cloud_job_web.SERVICES:
         raise Error('บริการไม่ถูกต้อง')
     if not SERIAL_RE.match(serial):
@@ -212,6 +268,7 @@ def apply(data):
         db.executescript(cloud_customer_import.SCHEMA)
         db.executescript(DETAILS_SCHEMA)
         db.executescript(GROUP_SCHEMA)
+        db.executescript(cloud_auto_check.PAUSE_SCHEMA)
         row = db.execute('SELECT active FROM customers WHERE service=? AND serial=?', (service, serial)).fetchone()
         if action in ('delete', 'restore'):
             if action == 'delete':
@@ -229,7 +286,7 @@ def apply(data):
                 raise Error(f'ไม่พบลูกค้า {serial}')
             if row[0]:
                 raise Error(f'ต้อง “ลบลูกค้า” {serial} ก่อน จึงจะลบถาวรได้')
-            for table in ('customers', 'customer_details', 'customer_groups'):
+            for table in ('customers', 'customer_details', 'customer_groups', 'customer_paused'):
                 db.execute(f'DELETE FROM {table} WHERE service=? AND serial=?', (service, serial))
             _set_bucket(service, serial, '')
             return f'ลบ {serial} ถาวรแล้ว (ประวัติผลตรวจเดิมยังอยู่)'
@@ -270,9 +327,10 @@ def apply(data):
             db.execute('DELETE FROM customer_details WHERE service=? AND serial=?', (service, serial))
             db.execute('UPDATE customer_details SET service=?, serial=? WHERE service=? AND serial=?',
                        (service, serial, orig_service, orig_serial))
-            db.execute('DELETE FROM customer_groups WHERE service=? AND serial=?', (service, serial))
-            db.execute('UPDATE customer_groups SET service=?, serial=? WHERE service=? AND serial=?',
-                       (service, serial, orig_service, orig_serial))
+            for table in ('customer_groups', 'customer_paused'):
+                db.execute(f'DELETE FROM {table} WHERE service=? AND serial=?', (service, serial))
+                db.execute(f'UPDATE {table} SET service=?, serial=? WHERE service=? AND serial=?',
+                           (service, serial, orig_service, orig_serial))
         elif not editing and row and row[0]:
             raise Error(f'มีลูกค้า Serial {serial} ใน{cloud_job_web.SERVICES[service]}อยู่แล้ว — กด “แก้ไข” ที่แถวนั้นแทน')
         db.execute('''INSERT INTO customers VALUES (?,?,?,?,?,?,?,1,?)

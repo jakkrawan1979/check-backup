@@ -116,6 +116,30 @@ class CustomerWebTest(unittest.TestCase):
         with self.assertRaisesRegex(cloud_settings.SettingsError, 'ไม่พบ'):
             ccw.apply(form(action='purge', service='cloud-server', serial='WA-TA-00'))
 
+    def test_pause_and_resume_several(self):
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
+        picks = {'action': ['pause'], 'pick': ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1'],
+                 'reason': ['  ย้ายไป   Huawei ']}
+        self.assertIn('2 ราย', ccw.apply(picks))
+        self.assertEqual({k: v[0] for k, v in ccw.paused().items()},
+                         {('cloud-server', 'WA-TA-00'): 'ย้ายไป Huawei', ('cloud-backup', 'NEW-1'): 'ย้ายไป Huawei'})
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        for part in ('data-status="paused"', 'ย้ายไป Huawei', 'id="cust-bulk"', 'value="cloud-server|WA-TA-00"'):
+            self.assertIn(part, page)
+        self.assertNotIn('ยังไม่ตรวจตามแฟ้มหลัก', page)                  # paused is not "not checked yet"
+        # a renamed serial stays paused
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-07', company='Old Name',
+                       orig_service='cloud-server', orig_serial='WA-TA-00'))
+        self.assertIn(('cloud-server', 'WA-TA-07'), ccw.paused())
+        ccw.apply({'action': ['resume'], 'pick': ['cloud-server|WA-TA-07']})
+        self.assertEqual(list(ccw.paused()), [('cloud-backup', 'NEW-1')])
+        for bad, message in (([], 'เลือกลูกค้า'), (['cloud-backup|NEW-1', 'cloud-server|NOPE'], 'ไม่พบ'),
+                             (['rubbish'], 'ไม่ถูกต้อง')):
+            with self.assertRaisesRegex(cloud_settings.SettingsError, message):
+                ccw.apply({'action': ['resume'], 'pick': bad})
+        self.assertEqual(list(ccw.paused()), [('cloud-backup', 'NEW-1')])      # nothing changed on an error
+
     def test_group_filter_on_the_page(self):
         page = cloud_check_web.render(date(2026, 12, 10))
         page = page.decode() if isinstance(page, bytes) else page
