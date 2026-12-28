@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Cards follow the chosen storage**: a customer who did not pass is grouped under the storage chosen for them;
+  "รอตรวจใหม่ N" counts those the last check had not looked for there.
 - **Cards grouped by storage**: each service card shows one strip per storage (AWS S3, IDrive e2, Huawei OBS …) with its
   own pass count. A customer whose bucket was found nowhere, and who has no storage chosen, is under "ไม่พบที่เก็บ".
 - **Customer filters are kept**: the chosen group, status and search text stay after saving a customer (per browser tab).

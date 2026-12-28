@@ -139,31 +139,40 @@ def _hero(day, results, unchecked):
 NO_PLACE = 'ไม่พบที่เก็บ'
 
 
-def _place(service, row, chosen):
-    """The storage a result row belongs to. Result files written before "storage" was saved are read as well."""
+def _place(service, row):
+    """The storage the check saw this customer on, or ''. Result files without "storage" are read as well."""
     if row.get('storage'):
         return str(row['storage'])
     bucket = str((row.get('backup') or {}).get('bucket') or '')
     if bucket:                                  # other storages' buckets are stored as "Name:bucket"
         return bucket.split(':', 1)[0] if ':' in bucket else cloud_auto_check.MAIN_NAMES.get(service, service)
-    return chosen.get((service, str(row.get('serial', '')))) or NO_PLACE
+    return ''
 
 
 def _tapes(service, rows):
-    """One strip of cells per storage, with its own count of passes."""
+    """One strip of cells per storage, with its own count of passes.
+
+    A customer who did not pass is listed under the storage chosen for them, also when the check ran before that
+    choice and looked somewhere else; the group then says how many are waiting for the next check.
+    """
     chosen = cloud_customer_web.storage_labels()
-    groups = {}
+    groups, waiting = {}, {}
     for i, r in enumerate(rows):
         word = "pass" if r.get("status") == "pass" else "fail"
         said = "ผ่าน" if word == "pass" else "ไม่ผ่าน"
         serial = esc(str(r.get("serial", "")), quote=True)
-        groups.setdefault(_place(service, r, chosen), []).append(
+        seen, want = _place(service, r), chosen.get((service, str(r.get('serial', ''))))
+        name = want if want and (word == 'fail' or not seen) else seen or NO_PLACE
+        if word == 'fail' and want and seen != want:
+            waiting[name] = waiting.get(name, 0) + 1
+        groups.setdefault(name, []).append(
             (word, f'<a href="#r-{service}-{i}" class="{word}" data-tip="{serial} · {said}" '
                    f'aria-label="{serial} {said}"></a>'))
     out = []
     for name, cells in sorted(groups.items(), key=lambda g: (g[0] == NO_PLACE, -len(g[1]), g[0])):
         passed = sum(word == 'pass' for word, _ in cells)
-        out.append(f'<p class="place"><b>{esc(name)}</b> <span>ผ่าน {passed} / {len(cells)}</span></p>'
+        later = f' · รอตรวจใหม่ {waiting[name]}' if name in waiting else ''
+        out.append(f'<p class="place"><b>{esc(name)}</b> <span>ผ่าน {passed} / {len(cells)}{later}</span></p>'
                    f'<div class="tape">{"".join(cell for _, cell in cells)}</div>')
     return ''.join(out)
 
