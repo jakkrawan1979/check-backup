@@ -82,22 +82,22 @@ def today_bkk():
 def _navbar(day=None):
     return f'''<header class="navbar"><div class="wrap">
 <div class="brandbox"><a class="logo" href="/"><span class="logo-mark">{ICON['logo']}</span><span><b>Cloud Check</b><small>ผลตรวจสำรองข้อมูลรายวัน</small></span></a>{cloud_version.badge()}</div>
-<nav class="navlinks" aria-label="เมนูหลัก"><a href="#overview">ภาพรวม</a>
-<details class="dropdown"><summary>รายงาน</summary><div class="dropdown-menu">
-<a href="#daily">ผลตรวจรายลูกค้า<small>จาก Cron อัตโนมัติ</small></a>
-<a href="#files">ไฟล์เข้าต่อ bucket<small>จำนวนไฟล์และขนาดรายวัน</small></a>
-<a href="#customers">แฟ้มหลักลูกค้า<small>สถานะวันนี้ของลูกค้าทุกราย</small></a>
-<a href="#charts">กราฟ วัน เดือน ปี<small>แนวโน้มผ่าน/ไม่ผ่าน</small></a>
-<a href="#records">สรุป วัน เดือน ปี<small>จากรายการที่บันทึก</small></a>
-<a href="#history">วันที่มีผลตรวจ<small>{HISTORY_DAYS} วันล่าสุด</small></a>
-<a href="#settings">ตั้งค่าเวลาและแจ้งเตือน<small>เวลาตรวจ · Discord · อีเมล</small></a>
-<a href="#providers">ผู้ให้บริการ cloud อื่น<small>Huawei OBS · Wasabi · B2 · R2 · S3-compatible</small></a></div></details>
-<a href="#customers">ลูกค้า</a></nav>
+<nav class="navlinks" aria-label="Main menu / เมนูหลัก"><a href="#overview" class="bi">Overview<small>ภาพรวม</small></a>
+<details class="dropdown"><summary><span class="bi">Reports<small>รายงาน</small></span></summary><div class="dropdown-menu">
+<a href="#daily">Customer results<small>ผลตรวจรายลูกค้า · จาก Cron อัตโนมัติ</small></a>
+<a href="#files">Files per bucket<small>ไฟล์เข้าต่อ bucket · จำนวนและขนาดรายวัน</small></a>
+<a href="#customers">Customer master list<small>แฟ้มหลักลูกค้า · สถานะวันนี้ทุกราย</small></a>
+<a href="#charts">Charts: day / month / year<small>กราฟ · แนวโน้มผ่าน/ไม่ผ่าน</small></a>
+<a href="#records">Summary: day / month / year<small>สรุป · จากรายการที่บันทึก</small></a>
+<a href="#history">Checked days<small>วันที่มีผลตรวจ · {HISTORY_DAYS} วันล่าสุด</small></a>
+<a href="#settings">Schedule &amp; alerts<small>ตั้งค่าเวลาและแจ้งเตือน · Discord · อีเมล</small></a>
+<a href="#providers">Other cloud providers<small>ผู้ให้บริการ cloud อื่น · S3-compatible</small></a></div></details>
+<a href="#customers" class="bi">Customers<small>ลูกค้า</small></a></nav>
 {cloud_alerts.bell(today_bkk(), thai_date, ICON['bell'])}
 <details class="dropdown csv-menu"><summary class="btn btn-quiet btn-sm" aria-label="ดาวน์โหลด CSV">{ICON['download']}<span class="lbl"> CSV</span></summary>
 <div class="dropdown-menu">{cloud_export.menu(day or (today_bkk() - timedelta(days=1)), esc)}</div></details>
-<button type="button" class="btn btn-quiet btn-sm" data-print aria-label="พิมพ์รายงาน" aria-haspopup="dialog">{ICON['print']}<span class="lbl"> พิมพ์</span></button>
-<a class="btn btn-outline btn-sm" href="#manual" aria-label="ลงรายการ">{ICON['plus']}<span class="lbl"> ลงรายการ</span></a>
+<button type="button" class="btn btn-quiet btn-sm" data-print aria-label="พิมพ์รายงาน" aria-haspopup="dialog">{ICON['print']}<span class="lbl bi">Print<small>พิมพ์</small></span></button>
+<a class="btn btn-outline btn-sm" href="#manual" aria-label="ลงรายการ">{ICON['plus']}<span class="lbl bi">Add entry<small>ลงรายการ</small></span></a>
 </div></header>'''
 
 
@@ -304,7 +304,19 @@ def _charts(day):
 <script type="application/json" id="chart-data">{data}</script></section>'''
 
 
+# English main title of each section; the Thai one is shown under it
+ENGLISH = {
+    'ภาพรวมรายบริการ': 'Service overview', 'ต้องตามต่อ': 'Needs follow-up', 'กราฟ วัน เดือน ปี': 'Charts',
+    'ผลตรวจอัตโนมัติรายลูกค้า': 'Automatic results by customer', 'ไฟล์ที่สำรองเข้าต่อ bucket': 'Files per bucket',
+    'แฟ้มหลักลูกค้า': 'Customer master list', 'สรุปรายการบันทึก': 'Recorded summary',
+    'ลงรายการตรวจประจำวัน': 'Daily check entry', 'ตั้งค่าเวลาตรวจและการแจ้งเตือน': 'Schedule & notifications',
+    'ผู้ให้บริการ cloud อื่น (S3-compatible)': 'Other cloud providers', 'วันที่มีผลตรวจ': 'Checked days',
+}
+
+
 def _head(title, text='', cls=''):
+    if title in ENGLISH:
+        title = f'{esc(ENGLISH[title])}<small lang="th">{title}</small>'
     return f'<div class="section-head{" " + cls if cls else ""}"><h2>{title}</h2>{f"<p>{text}</p>" if text else ""}</div>'
 
 

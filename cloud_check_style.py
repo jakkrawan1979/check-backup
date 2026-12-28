@@ -71,6 +71,10 @@ input:hover,select:hover{border-color:#9fb0c2}
 
 /* 2 Dropdown */
 .dropdown{position:relative}
+.bi{display:inline-flex;flex-direction:column;line-height:1.15;text-align:left;white-space:nowrap}
+.navlinks>a.bi{display:inline-flex}
+.bi small{font-weight:400;font-size:.7rem;color:var(--muted)}
+.navlinks .dropdown-menu{width:max-content;min-width:min(300px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100vh - 90px);overflow:auto}
 .dropdown>summary{list-style:none;display:flex;align-items:center;gap:4px}
 .dropdown>summary::-webkit-details-marker{display:none}
 .dropdown>summary::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translateY(-3px);margin-left:6px}
@@ -105,6 +109,7 @@ main{padding:32px 0 56px}
 .section-head{display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:36px 0 14px}
 .section-head:first-child{margin-top:0}
 .section-head h2{font-size:1.4rem;font-weight:800}
+.section-head h2 small{display:block;font-size:.9rem;font-weight:500;color:var(--muted)}
 .section-head p{color:var(--muted);font-size:.95rem;max-width:70ch}
 
 /* 5 Cards */
@@ -289,15 +294,19 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
   .cards,.summary{grid-template-columns:1fr}
   .entry form{grid-template-columns:1fr 1fr}
   .attention li{grid-template-columns:1fr;gap:2px}
-  .navlinks>a{display:none}
+  .navlinks>a,.navlinks>a.bi{display:none}
 }
 @media (max-width:560px){
   .wrap{padding:0 16px}
   .navbar{position:static}
   .logo small{display:none}
   .navbar .btn .lbl{display:none}
-  .navbar .wrap{gap:8px}
-  .navbar .btn{padding:6px 12px;min-height:38px}
+  .navbar .wrap{gap:4px}
+  .navbar .btn{padding:6px 8px;min-height:38px}
+  .navbar .dropdown>summary{padding:8px 6px}
+  .navbar .wrap{position:relative}
+  .navlinks .dropdown{position:static}
+  .navlinks .dropdown-menu{left:16px;right:16px;width:auto;min-width:0;max-width:none}
   .entry form{grid-template-columns:1fr}
   .entry .wide{grid-column:auto}
   .dropdown-menu{left:auto;right:-60px}
