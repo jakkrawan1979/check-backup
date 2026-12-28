@@ -4,6 +4,7 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Open the existing customer**: the "already exists" page has a button that shows that row and opens its editor.
 - **Restore deleted customers**: a visible button lists them and restores several at once. A search that shows nothing
   says whether a filter is hiding the customer or it was deleted.
 - **Year folders**: a typed bucket may contain `{year}` (e.g. `pks-color/{year}`), which follows the calendar; just
