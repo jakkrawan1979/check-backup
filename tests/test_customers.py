@@ -308,9 +308,14 @@ class CustomerWebTest(unittest.TestCase):
         ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name', storage='obs-1',
                        bucket='old-aws', **{'bucket_obs-1': 'wa-ta-00/2026'}, orig_service='cloud-server',
                        orig_serial='WA-TA-00'))
+        config = cloud_settings.load_config()
+        config['targets']['cloud-backup'] = {'endpoint': 'https://e2.example.com'}
+        cloud_settings.save_config(config)
         ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
         shown = page()
-        for part in ('ที่เก็บ: Huawei OBS', 'Bucket: wa-ta-00/2026', 'Bucket ที่ AWS S3: old-aws',
+        for part in ('ที่เก็บ: Huawei OBS', 'Bucket ที่ Huawei OBS: wa-ta-00/2026',
+                     'Bucket ที่เก็บหลัก (AWS S3): old-aws',
+                     'Bucket ที่ Huawei OBS: —', 'Bucket ที่เก็บหลัก (IDrive e2): —',      # NEW-1: both, empty
                      'data-storage="Huawei OBS"', 'data-storage="-"', 'data-storage-filter',
                      '<option value="Huawei OBS">Huawei OBS (1)</option>'):
             self.assertIn(part, shown)
