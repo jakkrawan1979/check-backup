@@ -99,7 +99,8 @@ class DashboardTest(unittest.TestCase):
                                return_value={('cloud-server', 'F'): 'IDrive e2'}):
             card = cloud_check_web._card('cloud-server', 'Cloud-Server',
                                          {'state': 'complete', 'rows': rows, 'passed': 3, 'failed': 3, 'total': 6})
-        names = re.findall(r'<p class="place"><b>(.*?)</b> <span>ผ่าน (\d+) / (\d+)</span>', card)
+        names = re.findall(r'<p class="place"><b>(.*?)</b> <span>ผ่าน (\d+) / (\d+)', card)
+        self.assertIn('ผ่าน 0 / 1 · รอตรวจใหม่ 1</span>', card)      # F: chosen, but not looked for there yet
         self.assertEqual(names, [('Huawei OBS', '1', '2'), ('AWS S3', '1', '1'), ('IDrive e2', '0', '1'),
                                  ('Wasabi', '1', '1'), ('ไม่พบที่เก็บ', '0', '1')])
         self.assertIn('href="#r-cloud-server-3"', card)          # cells still link to the row they stand for
