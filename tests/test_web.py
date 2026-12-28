@@ -104,6 +104,19 @@ class DashboardTest(unittest.TestCase):
                                  ('Wasabi', '1', '1'), ('ไม่พบที่เก็บ', '0', '1')])
         self.assertIn('href="#r-cloud-server-3"', card)          # cells still link to the row they stand for
 
+    def test_card_follows_the_storage_chosen_after_the_check(self):
+        rows = [{'serial': 'A', 'status': 'fail', 'backup': {'bucket': 'old-bk'}},        # stale file left on AWS
+                {'serial': 'B', 'status': 'fail', 'storage': 'AWS S3'},
+                {'serial': 'C', 'status': 'fail', 'storage': 'Huawei OBS'},               # already checked there
+                {'serial': 'D', 'status': 'pass', 'storage': 'AWS S3'}]                   # it did pass on AWS
+        chosen = {('cloud-server', s): 'Huawei OBS' for s in 'ABCD'}
+        with mock.patch.object(cloud_check_web.cloud_customer_web, 'storage_labels', return_value=chosen):
+            card = cloud_check_web._card('cloud-server', 'Cloud-Server',
+                                         {'state': 'complete', 'rows': rows, 'passed': 1, 'failed': 3, 'total': 4})
+        names = re.findall(r'<p class="place"><b>(.*?)</b> <span>ผ่าน (\d+) / (\d+)', card)
+        self.assertEqual(names, [('Huawei OBS', '0', '3'), ('AWS S3', '1', '1')])
+        self.assertEqual(card.count('รอตรวจใหม่ 2'), 1)
+
     def test_dashboard_renders_thai_date_and_sections(self):
         status, headers, body = self.get(f'/?date={DAY.isoformat()}')
         self.assertEqual(status, 200)
