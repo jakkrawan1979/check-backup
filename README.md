@@ -4,6 +4,9 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Move to any storage**: the customer dialog offers every storage, also those of the other customer group
+  (e.g. a Cloud-Server customer to Huawei OBS set up for Cloud-Backup, or to IDrive e2). A storage borrowed this way is
+  searched only for customers moved to it and keeps its own bucket list.
 - **Main storages on the providers page**: AWS S3 and IDrive e2 are listed with a connection test and ปิดใช้ / เปิดใช้.
   A main storage cannot be switched off while no other enabled provider with keys covers that customer group.
 - **Version on the page**: the `v…` button beside the title lists what each version changed. Add an entry at the top

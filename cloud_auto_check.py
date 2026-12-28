@@ -664,22 +664,50 @@ def add_warnings(service, rows, details, day):
     return out
 
 
-AWS_FOR_BACKUP = '_aws'       # not a valid provider id, so it cannot collide with one
+# A customer can be moved to any storage, also one that belongs to the other group. Such a "borrowed" storage is
+# only searched for customers moved there, and keeps its own bucket list for them.
+MAIN_NAMES = {'cloud-server': 'AWS S3', 'cloud-backup': 'IDrive e2'}
+BORROWED = {'cloud-server': ('_aws', 'aws_buckets'), 'cloud-backup': ('_idrive', 'idrive_buckets')}  # by owner
+# the ids start with "_", which a provider id cannot, so they never collide
+
+
+def borrowed_storages(config, service):
+    """[{id, name, on, holder, field, provider}] of the other group's storages a `service` customer can move to."""
+    targets = config.get('targets') or {}
+    own = targets.get(service)
+    if own is None:
+        return []
+    out = []
+    for other, target in targets.items():
+        if other != service and other in BORROWED and target:
+            sid = BORROWED[other][0]
+            out.append({'id': sid, 'name': MAIN_NAMES[other], 'on': not target.get('disabled'), 'holder': own,
+                        'field': BORROWED[other][1], 'provider': None, 'target': target})
+    for p in cloud_providers.providers(config):
+        if p.get('service') != service:
+            out.append({'id': p['id'], 'name': p.get('label') or p['id'], 'on': bool(p.get('enabled')), 'holder': p,
+                        'field': 'moved_buckets', 'provider': p, 'target': None})
+    return out
 
 
 def service_targets(config, service):
-    """The storages that hold one service's backups: targets.<service> plus enabled providers for it."""
+    """The storages that can hold one service's backups: targets.<service>, its providers, and borrowed ones."""
     main = (config.get('targets') or {}).get(service)
     out = [main] if main and not main.get('disabled') else []       # switched off on the settings page
     folder = check_folder_value(service, main) if main else None
-    server = (config.get('targets') or {}).get('cloud-server')
-    if service == 'cloud-backup' and main and server and not server.get('disabled'):       # AWS, only for customers moved there
-        aws = {k: server[k] for k in ('endpoint', 'region', 'url_style', 'access_key_env', 'secret_key_env',
-                                      'session_token_env') if k in server}
-        out.append(dict(aws, buckets=main.get('aws_buckets') or {}, folder=folder, storage_label='AWS S3',
-                        provider_id=AWS_FOR_BACKUP, only_chosen=True))
     out += [cloud_providers.as_target(p, folder) for p in cloud_providers.providers(config)
             if p.get('service') == service and p.get('enabled')]
+    for s in borrowed_storages(config, service):
+        if not s['on']:
+            continue
+        if s['provider']:
+            target = cloud_providers.as_target(s['provider'], folder)
+        else:
+            target = {k: s['target'][k] for k in ('endpoint', 'region', 'url_style', 'access_key_env',
+                                                  'secret_key_env', 'session_token_env') if k in s['target']}
+            target.update(folder=folder, storage_label=s['name'], provider_id=s['id'])
+        buckets = s['holder'].get(s['field'])
+        out.append(dict(target, buckets=buckets if isinstance(buckets, dict) else {}, only_chosen=True))
     return out
 
 

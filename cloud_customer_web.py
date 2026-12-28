@@ -171,7 +171,7 @@ def edit_button(service, serial, accid, company, add1, add2, size, bucket='', ex
                        'add_1': add1, 'add_2': add2, 'size': size, 'bucket': bucket,
                        'group': stored_groups().get((service, serial), ''),
                        'storage': storages().get((service, serial), ''),
-                       **{f'bucket_{pid}': m.get(serial, '') for pid, m in provider_buckets().items()},
+                       **{f'bucket_{sid}': value for sid, value in customer_buckets(service, serial).items()},
                        **{k: extra.get(k, '') for k, _l, _n in EXTRA}}, ensure_ascii=False)
     return (f'<button type="button" class="btn btn-quiet btn-xs" data-cust-edit="{_h(data)}" '
             f'aria-label="แก้ไข {_h(serial)}">แก้ไข</button>')
@@ -206,20 +206,17 @@ def dialog(day, back=''):
         for key, label, limit in FIELDS)
     extra_storages = _extra_storages(cloud_settings.load_config())
     others = ''.join(
-        f'<label class="wide" data-for-service="{_h(svc)}">Bucket ที่ {_h(name)} '
-        f'<small>(เว้นว่าง = หาเองจาก Serial)</small>'
-        f'<input name="bucket_{_h(pid)}" maxlength="260" placeholder="เช่น ชื่อ-bucket หรือ ชื่อ-bucket/โฟลเดอร์"></label>'
-        for pid, (svc, name) in extra_storages.items())
+        f'<label class="wide" data-for-service="{_h(svc)}" data-storage="{_h(sid)}" '
+        f'data-borrowed="{int(s["borrowed"])}">Bucket ที่ {_h(s["name"])} <small>(เว้นว่าง = หาเองจาก Serial)</small>'
+        f'<input name="bucket_{_h(sid)}" maxlength="260" placeholder="เช่น ชื่อ-bucket หรือ ชื่อ-bucket/โฟลเดอร์"></label>'
+        for (svc, sid), s in extra_storages.items())
     targets = (cloud_settings.load_config() or {}).get('targets') or {}
     closed = {k for k in MAIN_STORAGE if (targets.get(k) or {}).get('disabled')}      # switched off on settings
     choices = ''.join(f'<option value="main" data-for-service="{k}">{v} (ที่เก็บหลัก)'
                       f'{" (ปิดใช้อยู่)" if k in closed else ""}</option>' for k, v in MAIN_STORAGE.items())
-    off = {p['id'] for p in _providers(cloud_settings.load_config()) if not p.get('enabled')}
-    if 'cloud-server' in closed:
-        off.add(cloud_auto_check.AWS_FOR_BACKUP)
-    choices += ''.join(f'<option value="{_h(pid)}" data-for-service="{_h(svc)}">'
-                       f'{_h(name)}{" (ปิดใช้อยู่)" if pid in off else ""}</option>'
-                       for pid, (svc, name) in extra_storages.items())
+    choices += ''.join(f'<option value="{_h(sid)}" data-for-service="{_h(svc)}">'
+                       f'{_h(s["name"])}{"" if s["on"] else " (ปิดใช้อยู่)"}</option>'
+                       for (svc, sid), s in extra_storages.items())
     return f'''<dialog id="cust-dlg" aria-labelledby="cust-dlg-title">
 <form method="post" action="/customers" class="cust-form">
 <div class="dlg-head"><h2 id="cust-dlg-title" data-cust-title>เพิ่มลูกค้า</h2><p>แฟ้มหลักลูกค้า</p></div>
@@ -267,8 +264,8 @@ def storages():
 
 def storage_labels():
     """{(service, serial): the storage's name} for the customer list."""
-    names = {pid: name for pid, (_service, name) in _extra_storages(cloud_settings.load_config()).items()}
-    return {key: MAIN_STORAGE.get(key[0], value) if value == 'main' else names.get(value, f'{value} (ถูกลบแล้ว)')
+    names = {key: s['name'] for key, s in _extra_storages(cloud_settings.load_config()).items()}
+    return {key: MAIN_STORAGE.get(key[0], value) if value == 'main' else names.get((key[0], value), f'{value} (ถูกลบแล้ว)')
             for key, value in storages().items()}
 
 
@@ -304,23 +301,24 @@ def _providers(config, service=None):
 
 
 def _extra_storages(config, service=None):
-    """{id: (service, name)} of the storages besides the main one: added providers, and AWS for Cloud-Backup."""
-    out = {p['id']: (p.get('service'), p.get('label') or p['id']) for p in _providers(config, service)}
-    targets = (config or {}).get('targets') or {}
-    if (service in (None, 'cloud-backup') and targets.get('cloud-server')
-            and targets.get('cloud-backup') is not None):
-        out[cloud_auto_check.AWS_FOR_BACKUP] = ('cloud-backup', 'AWS S3')
+    """{(service, id): storage} of everything besides the service's main storage that a customer can use."""
+    out = {}
+    for svc in (service,) if service else tuple(MAIN_STORAGE):
+        for p in _providers(config, svc):
+            out[(svc, p['id'])] = {'id': p['id'], 'name': p.get('label') or p['id'], 'on': bool(p.get('enabled')),
+                                   'holder': p, 'field': 'buckets', 'borrowed': False}
+        for s in cloud_auto_check.borrowed_storages(config or {}, svc):
+            out[(svc, s['id'])] = dict(s, borrowed=True)
     return out
 
 
-def provider_buckets():
-    """{provider id: {serial: 'bucket[/folder]'}} for the storages added on the settings page."""
-    config = cloud_settings.load_config()
-    held = [(p['id'], p.get('buckets')) for p in _providers(config)]
-    if cloud_auto_check.AWS_FOR_BACKUP in _extra_storages(config):
-        held.append((cloud_auto_check.AWS_FOR_BACKUP, config['targets']['cloud-backup'].get('aws_buckets')))
-    return {pid: {k: v for k, v in buckets.items() if isinstance(v, str)} if isinstance(buckets, dict) else {}
-            for pid, buckets in held}
+def customer_buckets(service, serial):
+    """{storage id: 'bucket[/folder]'} typed for one customer, besides the main storage."""
+    out = {}
+    for (_svc, sid), s in _extra_storages(cloud_settings.load_config(), service).items():
+        value = (s['holder'].get(s['field']) or {}).get(serial)
+        out[sid] = value if isinstance(value, str) else ''
+    return out
 
 
 def _set_bucket(service, serial, bucket, old=None, extra=None):
@@ -353,24 +351,19 @@ def _set_bucket(service, serial, bucket, old=None, extra=None):
         put(target, bucket)
     elif bucket:
         raise Error(f'ไม่มีการตรวจอัตโนมัติของ {cloud_job_web.SERVICES[service]} ใน auto_check.json')
-    for provider in _providers(config, service):
-        current = provider.get('buckets') if isinstance(provider.get('buckets'), dict) else {}
+    for (_svc, sid), s in _extra_storages(config, service).items():
+        current = s['holder'].get(s['field']) if isinstance(s['holder'].get(s['field']), dict) else {}
         kept = current.get(old) if old else current.get(serial)
-        value = (extra or {}).get(provider['id'], kept if isinstance(kept, str) else None)
+        value = (extra or {}).get(sid, kept if isinstance(kept, str) else None)
         if value is not None:
-            put(provider, value)
-    if service == 'cloud-backup' and target is not None:
-        current = target.get('aws_buckets') if isinstance(target.get('aws_buckets'), dict) else {}
-        kept = current.get(old) if old else current.get(serial)
-        value = (extra or {}).get(cloud_auto_check.AWS_FOR_BACKUP, kept if isinstance(kept, str) else None)
-        if value is not None:
-            put(target, value, 'aws_buckets')
+            put(s['holder'], value, s['field'])
     if json.dumps(config, sort_keys=True) != before:
         cloud_settings.save_config(config)
 
 
 def _clear_buckets(service, serial):
-    _set_bucket(service, serial, '', extra=dict.fromkeys(_extra_storages(cloud_settings.load_config(), service), ''))
+    ids = [sid for _svc, sid in _extra_storages(cloud_settings.load_config(), service)]
+    _set_bucket(service, serial, '', extra=dict.fromkeys(ids, ''))
 
 
 def apply(data):
@@ -438,7 +431,7 @@ def apply(data):
         if bucket and not BUCKET_RE.match(bucket):
             raise Error(f'Bucket “{bucket}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
         extra_buckets = {}
-        for pid in _extra_storages(cloud_settings.load_config(), service):
+        for _svc, pid in _extra_storages(cloud_settings.load_config(), service):
             key = f'bucket_{pid}'
             if key in data:
                 value = one(key)
@@ -446,8 +439,8 @@ def apply(data):
                     raise Error(f'Bucket “{value}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
                 extra_buckets[pid] = value
         storage = one('storage')
-        if storage and storage not in {'main', *_extra_storages(cloud_settings.load_config(), service)}:
-            raise Error('ผู้ให้บริการที่เลือกไม่ได้ใช้กับกลุ่มลูกค้านี้')
+        if storage and storage not in {'main', *(sid for _s, sid in _extra_storages(cloud_settings.load_config(), service))}:
+            raise Error('ไม่พบผู้ให้บริการที่เลือก')
         orig_service, orig_serial = one('orig_service'), one('orig_serial')
         editing = bool(orig_serial)
         if editing and (orig_service, orig_serial) != (service, serial):
