@@ -313,12 +313,16 @@ class CustomerWebTest(unittest.TestCase):
         cloud_settings.save_config(config)
         ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
         shown = page()
-        for part in ('ที่เก็บ: Huawei OBS', 'Bucket ที่ Huawei OBS: wa-ta-00/2026',
-                     'Bucket ที่เก็บหลัก (AWS S3): old-aws',
-                     'Bucket ที่ Huawei OBS: —', 'Bucket ที่เก็บหลัก (IDrive e2): —',      # NEW-1: both, empty
-                     'data-storage="Huawei OBS"', 'data-storage="-"', 'data-storage-filter',
-                     '<option value="Huawei OBS">Huawei OBS (1)</option>'):
+        for part in ('ที่เก็บ: Huawei OBS', '>Bucket: wa-ta-00/2026<', 'data-storage="Huawei OBS"',
+                     'data-storage="-"', 'data-storage-filter', '<option value="Huawei OBS">Huawei OBS (1)</option>'):
             self.assertIn(part, shown)
+        rows = shown.split('id="customer-tables"')[1].split('<dialog')[0]      # the list, not the edit dialog
+        self.assertNotIn('Bucket ที่', rows)             # only the storage the customer uses, and no empty lines
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name', storage='',
+                       bucket='old-aws', orig_service='cloud-server', orig_serial='WA-TA-00'))
+        shown = page()                                    # no storage chosen: whatever names were typed
+        self.assertIn('>Bucket ที่ AWS S3: old-aws<', shown)
+        self.assertIn('>Bucket ที่ Huawei OBS: wa-ta-00/2026<', shown)
 
     def test_group_filter_on_the_page(self):
         page = cloud_check_web.render(date(2026, 12, 10))

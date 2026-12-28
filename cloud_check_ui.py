@@ -699,6 +699,46 @@ _JS = r'''
     window.addEventListener('afterprint', () => $$('.print-part').forEach(p => p.classList.remove('is-off')));
   }
 
+  /* Saving a customer reloads the page: put the row that was worked on back where it was on the screen */
+  (() => {
+    const KEY = 'cust-pos';
+    const wraps = () => $$('#customer-tables .tablewrap');       /* each table scrolls inside its own box */
+    const rowOf = id => {
+      const box = id && $('#customer-tables input[name=pick][value="' + CSS.escape(id) + '"]');
+      return box ? box.closest('tr') : null;
+    };
+    window.addEventListener('submit', e => {
+      const form = e.target;
+      if (e.defaultPrevented || form.getAttribute('action') !== '/customers') return;
+      let id = '';
+      if (form.classList.contains('cust-form')) id = form.elements.service.value + '|' + form.elements.serial.value;
+      else { const first = $('#customer-tables tr:not([hidden]) input[name=pick]:checked'); id = first ? first.value : ''; }
+      const row = rowOf(id);
+      try {
+        sessionStorage.setItem(KEY, JSON.stringify({ id, top: row ? row.getBoundingClientRect().top : 0,
+          y: window.scrollY, inner: wraps().map(w => w.scrollTop), at: Date.now() }));
+      } catch (err) {}
+    });
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(KEY)); sessionStorage.removeItem(KEY); } catch (err) {}
+    if (!saved || location.hash !== '#customers' || Date.now() - saved.at > 30000) return;
+    /* drop "#customers" so the browser does not then scroll to the top of the section, and jump without animation */
+    history.replaceState(null, '', location.pathname + location.search);
+    history.scrollRestoration = 'manual';
+    document.documentElement.style.scrollBehavior = 'auto';
+    const restore = () => {
+      wraps().forEach((w, i) => { w.scrollTop = (saved.inner || [])[i] || 0; });
+      const row = rowOf(saved.id);       /* deleted or filtered out: fall back to the old scroll position */
+      const to = row && !row.hidden ? window.scrollY + row.getBoundingClientRect().top - saved.top : saved.y;
+      window.scrollTo({ top: to, behavior: 'instant' });
+    };
+    window.addEventListener('load', () => requestAnimationFrame(() => {
+      restore();
+      const done = () => { restore(); document.documentElement.style.scrollBehavior = ''; };
+      if (document.fonts) document.fonts.ready.then(done); else done();   /* the web font can change row heights */
+    }));
+  })();
+
   /* Toast after a successful save */
   const params = new URLSearchParams(location.search);
   if (params.get('saved') === '1') {

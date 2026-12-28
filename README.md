@@ -4,8 +4,10 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
-- **Both bucket boxes in the list**: every customer row shows the main-storage bucket and each added provider's
-  bucket, with "—" where none was typed.
+- **Stay in place after saving**: after a customer (or a bulk change) is saved, the list comes back with the same row
+  at the same height on the screen.
+- **Only the storage in use**: a customer row shows the bucket of the chosen storage; with none chosen, the bucket
+  names that were typed. Empty boxes are no longer listed.
 - **Storage and bucket in the customer list**: each row shows the chosen storage and any bucket name typed for it,
   and a filter next to the group filter narrows the list by storage (including "not set").
 - **More bulk actions**: for ticked customers, change the group or the retention period, or delete them (they can be

@@ -362,7 +362,7 @@ def _customers(iso, statuses, master, notice):
                                             groups=cloud_customer_web.groups(), paused=cloud_customer_web.paused(),
                                             bulk=cloud_customer_web.bulk_bar(iso),
                                             storage=cloud_customer_web.storage_labels(),
-                                            buckets=cloud_customer_web.bucket_notes([(r[0], r[1]) for r in master]))
+                                            buckets=cloud_customer_web.bucket_notes())
             + cloud_customer_web.dialog(iso))
 
 
