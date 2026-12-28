@@ -175,7 +175,8 @@ class Client:
             root = ET.fromstring(data)
         except ET.ParseError:
             raise CheckError('คำตอบจาก storage อ่านไม่ได้') from None
-        return root, (S3_NS if root.tag.startswith(S3_NS) else '')
+        # whatever namespace the answer uses: AWS's, none, or the storage's own (Huawei OBS)
+        return root, root.tag[:root.tag.index('}') + 1] if root.tag.startswith('{') else ''
 
     def list_buckets(self):
         names, token = [], None

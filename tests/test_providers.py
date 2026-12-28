@@ -69,6 +69,19 @@ class OldListingTest(unittest.TestCase):
         with self.assertRaises(cloud_auto_check.CheckError):
             list(client.objects('bk'))
 
+    def test_a_storage_with_its_own_xml_namespace(self):
+        # Huawei OBS answers in its own namespace; reading only the AWS one counted 0 buckets and 0 files
+        client, _ = self.client([], False)
+        ns = 'xmlns="http://obs.myhwclouds.com/doc/2015-06-30/"'
+        client._get = lambda *a: (f'<ListAllMyBucketsResult {ns}><Buckets><Bucket><Name>shop</Name></Bucket>'
+                                  '</Buckets></ListAllMyBucketsResult>').encode()
+        self.assertEqual(client.list_buckets(), ['shop'])
+        client._get = lambda *a: (f'<ListBucketResult {ns}><IsTruncated>false</IsTruncated><Contents><Key>a.bak</Key>'
+                                  '<Size>5</Size><LastModified>2026-12-10T00:00:00.000Z</LastModified></Contents>'
+                                  '<CommonPrefixes><Prefix>data/</Prefix></CommonPrefixes></ListBucketResult>').encode()
+        self.assertEqual([k for k, _, _ in client.objects('shop')], ['a.bak'])
+        self.assertEqual(client.top_folders('shop'), ['data'])
+
     def test_huawei_preset(self):
         p = cp.clean({'id': 'obs-1', 'preset': 'huawei', 'service': 'cloud-backup', 'url_style': 'virtual',
                       'endpoint': 'https://obs.ap-southeast-2.myhuaweicloud.com'})

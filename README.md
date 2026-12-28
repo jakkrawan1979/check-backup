@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Storages with their own XML namespace** (e.g. Huawei OBS) are now read; before, they showed as connected with
+  0 buckets.
 - **Move a customer to another cloud provider** (ผู้ให้บริการที่ใช้ in the edit dialog): the customer is then checked
   only there. A Cloud-Backup customer can also be moved to **AWS S3** (same keys as Cloud-Server).
   **ทดสอบการเชื่อมต่อ** in the same dialog tries the chosen storage and bucket before saving.
