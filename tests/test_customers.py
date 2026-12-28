@@ -294,6 +294,27 @@ class CustomerWebTest(unittest.TestCase):
         ccw.apply(form(action='restore', service='cloud-backup', serial='NEW-1'))        # can be taken back
         self.assertIn(('cloud-backup', 'NEW-1'), {(r[0], r[1]) for r in cloud_job_web.customers()})
 
+    def test_list_shows_storage_and_bucket_names(self):
+        config = cloud_settings.load_config()
+        config['targets']['cloud-server'] = dict(config['targets'].get('cloud-server') or {}, endpoint='https://s3.example.com')
+        config['providers'] = [{'id': 'obs-1', 'label': 'Huawei OBS', 'service': 'cloud-server', 'enabled': True}]
+        cloud_settings.save_config(config)
+
+        def page():
+            out = cloud_check_web.render(date(2026, 12, 10))
+            return out.decode() if isinstance(out, bytes) else out
+
+        self.assertNotIn('data-storage-filter', page().split('<script')[0])          # nothing set yet
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name', storage='obs-1',
+                       bucket='old-aws', **{'bucket_obs-1': 'wa-ta-00/2026'}, orig_service='cloud-server',
+                       orig_serial='WA-TA-00'))
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
+        shown = page()
+        for part in ('ที่เก็บ: Huawei OBS', 'Bucket: wa-ta-00/2026', 'Bucket ที่ AWS S3: old-aws',
+                     'data-storage="Huawei OBS"', 'data-storage="-"', 'data-storage-filter',
+                     '<option value="Huawei OBS">Huawei OBS (1)</option>'):
+            self.assertIn(part, shown)
+
     def test_group_filter_on_the_page(self):
         page = cloud_check_web.render(date(2026, 12, 10))
         page = page.decode() if isinstance(page, bytes) else page

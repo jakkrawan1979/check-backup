@@ -361,7 +361,8 @@ def _customers(iso, statuses, master, notice):
                                             link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso),
                                             groups=cloud_customer_web.groups(), paused=cloud_customer_web.paused(),
                                             bulk=cloud_customer_web.bulk_bar(iso),
-                                            storage=cloud_customer_web.storage_labels())
+                                            storage=cloud_customer_web.storage_labels(),
+                                            buckets=cloud_customer_web.bucket_notes())
             + cloud_customer_web.dialog(iso))
 
 
