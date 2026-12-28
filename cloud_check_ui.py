@@ -178,6 +178,21 @@ _JS = r'''
     }));
   })();
 
+  /* Try a notification channel with the typed values, before saving */
+  $$('[data-notify-test]').forEach(button => button.addEventListener('click', () => {
+    const form = button.closest('form'), result = $('[data-notify-result]', button.parentElement);
+    const body = new URLSearchParams(new FormData(form));
+    body.set('action', 'testchannel');
+    body.set('channel', button.dataset.notifyTest);
+    button.disabled = true;
+    result.hidden = false; result.className = ''; result.textContent = 'กำลังส่ง…';
+    fetch('/settings', { method: 'POST', body })
+      .then(r => r.json())
+      .then(r => { result.textContent = r.text; result.className = r.ok ? 'ok' : 'bad'; })
+      .catch(() => { result.textContent = 'ทดสอบไม่สำเร็จ — โหลดหน้าใหม่แล้วลองอีกครั้ง'; result.className = 'bad'; })
+      .finally(() => { button.disabled = false; });
+  }));
+
   /* Period tabs (WAI-ARIA tabs pattern) */
   const tabs = $$('[role="tablist"] [role="tab"]');
   const select = tab => tabs.forEach(t => {

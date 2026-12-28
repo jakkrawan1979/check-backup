@@ -5,6 +5,7 @@ AWS / IDrive e2 keys are not editable here (setup-auto-check.sh on the VM only).
 The form uses the same token and Origin check as the manual entry form.
 """
 import io
+import json
 import secrets
 import threading
 from datetime import datetime, timedelta, timezone
@@ -113,7 +114,8 @@ def section(notice=None):
 <fieldset class="wide-all"><legend>Discord</legend>
 <label class="wide">Webhook URL <small>{"ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม" if hook_set else "ตั้งค่าช่อง → Integrations → Webhooks → Copy Webhook URL"}</small>
 <input type="password" name="discord_url" autocomplete="off" maxlength="300" placeholder="{"••••••••  (ตั้งไว้แล้ว)" if hook_set else "https://discord.com/api/webhooks/…"}"></label>
-<label class="radio check-inline"><input type="checkbox" name="discord_clear" value="1"> เลิกใช้ Discord</label></fieldset>
+<label class="radio check-inline"><input type="checkbox" name="discord_clear" value="1"> เลิกใช้ Discord</label>
+<div class="notify-test"><button type="button" class="btn btn-quiet btn-sm" data-notify-test="discord">ทดสอบ Discord</button><span data-notify-result role="status" hidden></span></div></fieldset>
 <fieldset class="wide-all"><legend>อีเมล <small>(เว้น SMTP server ว่าง = ไม่ส่งอีเมล)</small></legend>
 <div class="grid3">
 <label>SMTP server<input name="smtp_host" maxlength="253" value="{_h(email.get("host"))}" placeholder="smtp.gmail.com" autocomplete="off"></label>
@@ -124,7 +126,8 @@ def section(notice=None):
 <input type="password" name="smtp_password" maxlength="200" autocomplete="new-password" placeholder="{"••••••••" if pw_set else ""}"></label>
 <label>ผู้ส่ง (From)<input name="smtp_from" maxlength="200" value="{_h(email.get("from"))}" placeholder="Cloud Check &lt;me@example.com&gt;"></label>
 <label class="wide">ผู้รับ <small>(คั่นด้วย , )</small><input name="smtp_to" maxlength="1000" value="{_h(", ".join(email.get("to") or []))}" placeholder="ops@example.com, boss@example.com"></label>
-</div></fieldset>
+</div>
+<div class="notify-test"><button type="button" class="btn btn-quiet btn-sm" data-notify-test="email">ทดสอบอีเมล</button><span data-notify-result role="status" hidden></span></div></fieldset>
 <p class="hint">ข้อความแจ้งเตือนมีรายชื่อลูกค้าที่ไม่ผ่าน ส่งเฉพาะช่อง Discord / อีเมลภายในบริษัท · คีย์ AWS / IDrive e2 ตั้งได้จาก setup-auto-check.sh บน VM เท่านั้น</p>
 <div class="actions"><button class="btn btn-quiet" name="action" value="test">บันทึกและส่งข้อความทดสอบ</button>
 <button class="btn btn-primary" name="action" value="save">บันทึกการตั้งค่า</button></div>
@@ -154,6 +157,72 @@ def _read_form(handler):
 read_form = _read_form
 
 
+def _email_from_form(data, config, env):
+    """(user, password, e-mail settings or None) from the form; a blank password means the stored one."""
+    one = lambda k: (data.get(k, [''])[0] or '').strip()      # noqa: E731
+    user, password = one('smtp_user'), (data.get('smtp_password', [''])[0] or '')
+    typed = bool(password)
+    if not password:
+        password = env.get('SMTP_PASSWORD', '')
+    email = cloud_settings.clean_email(one('smtp_host'), one('smtp_port'), one('smtp_security') or 'starttls',
+                                       one('smtp_from'), one('smtp_to'), user, password)
+    if email and password and not typed:
+        # the stored password is only reused for the server it was saved for: otherwise anyone who can open
+        # this page could point the settings at their own server and receive it
+        saved = (config.get('notify') or {}).get('email') or {}
+        if any(saved.get(k) != email[k] for k in ('host', 'port', 'security')):
+            raise cloud_settings.SettingsError(
+                'เปลี่ยน SMTP server, port หรือการเข้ารหัส ต้องใส่ SMTP password อีกครั้ง — ยังไม่ได้บันทึกอะไร')
+    return user, password, email
+
+
+def test_channel(data):
+    """(ok, text) after sending a test message with what is typed in the form; nothing is stored."""
+    one = lambda k: (data.get(k, [''])[0] or '').strip()      # noqa: E731
+    config = cloud_settings.load_config()
+    if config is None:
+        raise cloud_settings.SettingsError('ยังไม่ได้ตั้งค่าการตรวจอัตโนมัติบน VM')
+    env = cloud_settings.read_env()
+    channel = one('channel')
+    if channel == 'discord':
+        hook = cloud_settings.clean_webhook(one('discord_url'))
+        if not hook and not one('discord_clear'):
+            hook = env.get('DISCORD_WEBHOOK_URL', '')
+        if not hook:
+            raise cloud_settings.SettingsError('ใส่ Discord Webhook URL ก่อน')
+        notify, values, name = {}, {'DISCORD_WEBHOOK_URL': hook}, 'Discord'
+    elif channel == 'email':
+        user, password, email = _email_from_form(data, config, env)
+        if not email:
+            raise cloud_settings.SettingsError('ใส่ SMTP server และผู้รับก่อน')
+        notify, values, name = {'email': email}, {'SMTP_USER': user, 'SMTP_PASSWORD': password}, 'อีเมล'
+    else:
+        raise cloud_settings.SettingsError('ไม่รู้จักช่องทางแจ้งเตือน')
+    errors = io.StringIO()
+    text = (f'ข้อความทดสอบจากหน้าเว็บ Cloud Check ({datetime.now(BKK):%Y-%m-%d %H:%M} น.)\n'
+            'ถ้าเห็นข้อความนี้ แปลว่าช่องทางแจ้งเตือนใช้งานได้')
+    if cloud_notify.announce({'notify': notify}, '[Cloud Check] ทดสอบการแจ้งเตือน', text, values, err=errors):
+        return True, f'✓ ส่งข้อความทดสอบทาง {name} แล้ว — ยังไม่ได้บันทึก กด “บันทึกการตั้งค่า” เพื่อใช้ค่านี้'
+    return False, '✗ ' + errors.getvalue().strip()
+
+
+def _reply_test(handler, data):
+    """JSON answer for the button, so the typed form stays as it is."""
+    try:
+        ok, text = test_channel(data)
+    except cloud_settings.SettingsError as exc:
+        ok, text = False, f'✗ {exc}'
+    except OSError:
+        ok, text = False, '✗ อ่านไฟล์ตั้งค่าไม่ได้'
+    body = json.dumps({'ok': ok, 'text': text}, ensure_ascii=False).encode('utf-8')
+    handler.send_response(200)
+    handler.send_header('Content-Type', 'application/json; charset=utf-8')
+    handler.send_header('Cache-Control', 'no-store')
+    handler.send_header('Content-Length', str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
 def apply(data):
     """Validate and store the form. Returns the action ('save' or 'test')."""
     one = lambda k: (data.get(k, [''])[0] or '').strip()      # noqa: E731
@@ -168,19 +237,7 @@ def apply(data):
         hook = ''
     elif not hook:
         hook = env.get('DISCORD_WEBHOOK_URL', '')
-    user, password = one('smtp_user'), (data.get('smtp_password', [''])[0] or '')
-    typed = bool(password)
-    if not password:
-        password = env.get('SMTP_PASSWORD', '')
-    email = cloud_settings.clean_email(one('smtp_host'), one('smtp_port'), one('smtp_security') or 'starttls',
-                                       one('smtp_from'), one('smtp_to'), user, password)
-    if email and password and not typed:
-        # the stored password is only reused for the server it was saved for: otherwise anyone who can open
-        # this page could point the settings at their own server and receive it
-        saved = (config.get('notify') or {}).get('email') or {}
-        if any(saved.get(k) != email[k] for k in ('host', 'port', 'security')):
-            raise cloud_settings.SettingsError(
-                'เปลี่ยน SMTP server, port หรือการเข้ารหัส ต้องใส่ SMTP password อีกครั้ง — ยังไม่ได้บันทึกอะไร')
+    user, password, email = _email_from_form(data, config, env)
     if one('folder_form'):
         for svc, target in (config.get('targets') or {}).items():
             if isinstance(target, dict) and f'folder_{svc}' in data:
@@ -231,7 +288,11 @@ def send_test():
 
 def handle_post(handler, send_error_page):
     try:
-        action = apply(_read_form(handler))
+        data = _read_form(handler)
+        if data.get('action', [''])[0] == 'testchannel':
+            _reply_test(handler, data)
+            return
+        action = apply(data)
     except cloud_settings.SettingsError as exc:
         send_error_page(handler, 400, 'บันทึกการตั้งค่าไม่สำเร็จ', str(exc))
         return

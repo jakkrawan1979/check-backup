@@ -415,6 +415,10 @@ tr.empty-file td{background:var(--fail-soft);color:var(--fail)}
 .settings .times{display:grid;grid-template-columns:repeat(4,minmax(110px,160px));gap:10px}
 .settings .radio{display:flex;align-items:center;gap:8px;font-weight:500;min-height:36px;min-width:0}
 .settings .actions{flex-wrap:wrap}
+.settings .notify-test{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;width:100%}
+.settings .notify-test span{font-weight:600;white-space:pre-line}
+.settings .notify-test .ok{color:var(--teal-dark)}
+.settings .notify-test .bad{color:var(--fail)}
 .settings .radio input{width:18px;height:18px;min-height:0;accent-color:var(--teal);margin:0}
 .settings fieldset>label.wide{flex:1 1 420px}
 #providers table.providers td{vertical-align:top}
