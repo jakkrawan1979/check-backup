@@ -85,7 +85,7 @@ def paused():
 
 
 def bulk_bar(day):
-    """Pause / resume / move the ticked customers. The row checkboxes belong to this form through form="cust-bulk"."""
+    """Act on the ticked customers together. The row checkboxes belong to this form through form="cust-bulk"."""
     choices = ''.join(f'<option value="{_h(k)}">{_h(v)}</option>' for k, v in bulk_choices().items())
     return (f'<form method="post" action="/customers" id="cust-bulk" class="cust-bulk no-print">'
             f'<input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
@@ -95,9 +95,15 @@ def bulk_bar(day):
             f'<input name="reason" maxlength="200" placeholder="เหตุผล เช่น ย้ายระบบ (ไม่ใส่ก็ได้)" aria-label="เหตุผลที่หยุดตรวจ">'
             f'<button class="btn btn-danger btn-sm" name="action" value="pause">หยุดตรวจ</button>'
             f'<button class="btn btn-quiet btn-sm" name="action" value="resume">ตรวจต่อ</button>'
-            f'<span class="bulk-storage"><select name="bulk_storage" aria-label="ที่เก็บใหม่">'
+            f'<div class="bulk-edit"><span class="bulk-field">'
+            f'<input name="bulk_group" maxlength="20" list="cust-groups" autocomplete="off" placeholder="กลุ่มใหม่ เช่น CS-L" aria-label="กลุ่มใหม่">'
+            f'<button class="btn btn-quiet btn-sm" name="action" value="bulk-group">เปลี่ยนกลุ่ม</button></span>'
+            f'<span class="bulk-field"><select name="bulk_storage" aria-label="ที่เก็บใหม่">'
             f'<option value="">เปลี่ยนที่เก็บเป็น…</option>{choices}</select>'
-            f'<button class="btn btn-teal btn-sm" name="action" value="storage">เปลี่ยนที่เก็บ</button></span></form>')
+            f'<button class="btn btn-teal btn-sm" name="action" value="storage">เปลี่ยนที่เก็บ</button></span>'
+            f'<span class="bulk-field"><input name="bulk_retention" maxlength="100" autocomplete="off" placeholder="ระยะเวลาเก็บ เช่น 30 วัน" aria-label="ระยะเวลาเก็บใหม่">'
+            f'<button class="btn btn-quiet btn-sm" name="action" value="bulk-retention">เปลี่ยนระยะเวลาเก็บ</button></span>'
+            f'<button class="btn btn-danger btn-sm" name="action" value="bulk-delete">ลบที่เลือก</button></div></form>')
 
 
 # one choice per storage in the list's toolbar; a main storage has a different id for each customer group
@@ -168,6 +174,42 @@ def _set_storage(data):
     stopped = sum(pick in paused() for pick in picks)
     return (f'เปลี่ยนที่เก็บ {len(picks)} ราย เป็น {choices[key]} แล้ว — มีผลตั้งแต่การตรวจรอบถัดไป'
             + (f' · ยังหยุดตรวจอยู่ {stopped} ราย กด “ตรวจต่อ” ถ้าต้องการให้ตรวจ' if stopped else ''))
+
+
+def _bulk_edit(data, action):
+    """Change one thing for all ticked customers: their group, how long backups are kept, or delete them."""
+    picks = _picks(data)
+    value = re.sub(r'\s+', ' ', (data.get(action.replace('-', '_'), [''])[0] or '').strip())
+    if action == 'bulk-group':
+        if value and not GROUP_RE.match(value):
+            raise Error(f'กลุ่ม “{value}” ไม่ถูกต้อง ใช้ตัวอักษร ตัวเลข . _ - และเว้นวรรค ไม่เกิน 20 ตัว')
+        value = next((g for g in GROUPS if g.lower() == value.lower()), value)
+    elif action == 'bulk-retention' and len(value) > 100:
+        raise Error('ระยะเวลาเก็บยาวเกิน 100 ตัวอักษร')
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        raise Error('ไม่พบฐานข้อมูล jobs.sqlite3')
+    with closing(sqlite3.connect(db_path)) as db, db:          # all of them or none
+        db.executescript(cloud_customer_import.SCHEMA)
+        db.executescript(DETAILS_SCHEMA)
+        db.executescript(GROUP_SCHEMA)
+        _require_customers(db, picks)
+        for service, serial in picks:
+            if action == 'bulk-delete':
+                db.execute('UPDATE customers SET active=0, imported_at=? WHERE service=? AND serial=?',
+                           (_stamp(), service, serial))
+            elif action == 'bulk-group':
+                db.execute('DELETE FROM customer_groups WHERE service=? AND serial=?', (service, serial))
+                if value:
+                    db.execute('INSERT INTO customer_groups VALUES (?,?,?)', (service, serial, value))
+            else:
+                db.execute('''INSERT INTO customer_details (service, serial, retention, updated_at) VALUES (?,?,?,?)
+                    ON CONFLICT(service,serial) DO UPDATE SET retention=excluded.retention,
+                    updated_at=excluded.updated_at''', (service, serial, value, _stamp()[4:]))
+    if action == 'bulk-delete':
+        return f'ลบ {len(picks)} รายแล้ว — กู้คืนได้จาก “ลูกค้าที่ลบแล้ว”'
+    what = 'กลุ่ม' if action == 'bulk-group' else 'ระยะเวลาเก็บ'
+    return f'{"เปลี่ยน" if value else "ล้าง"}{what} {len(picks)} ราย' + (f' เป็น {value}' if value else '') + ' แล้ว'
 
 
 def _set_paused(data, pause):
@@ -439,6 +481,8 @@ def apply(data):
         return _set_paused(data, action == 'pause')
     if action == 'storage':
         return _set_storage(data)
+    if action in ('bulk-group', 'bulk-retention', 'bulk-delete'):
+        return _bulk_edit(data, action)
     if service not in cloud_job_web.SERVICES:
         raise Error('บริการไม่ถูกต้อง')
     if not SERIAL_RE.match(serial):

@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **More bulk actions**: for ticked customers, change the group or the retention period, or delete them (they can be
+  restored). Leaving the box empty clears the group or retention, after a confirmation.
 - **Change the storage of several customers**: tick them, pick a storage in the bar above the list, press
   เปลี่ยนที่เก็บ. Bucket names typed per customer are kept; paused customers stay paused.
 - **Cards follow the chosen storage**: a customer who did not pass is grouped under the storage chosen for them;

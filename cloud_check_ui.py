@@ -217,11 +217,23 @@ _JS = r'''
     });
     tables.addEventListener('change', update);
     tables.addEventListener('filtered', update);
+    /* Enter in a box presses its own button, not the first button of the form (pause) */
+    form.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.target.tagName !== 'INPUT' || e.target.type === 'checkbox') return;
+      e.preventDefault();
+      const own = e.target.parentElement.querySelector('button');
+      if (own) form.requestSubmit(own);
+    });
     form.addEventListener('submit', e => {
       const n = boxes().filter(b => b.checked).length;
       const act = e.submitter && e.submitter.value, to = form.elements.bulk_storage;
       let ask = (act === 'pause' ? 'หยุดตรวจ ' : 'กลับมาตรวจ ') + n + ' ราย?';
       if (act === 'storage') ask = 'เปลี่ยนที่เก็บของ ' + n + ' ราย เป็น ' + to.options[to.selectedIndex].text + '?';
+      const change = (what, v) => v ? 'เปลี่ยน' + what + 'ของ ' + n + ' ราย เป็น ' + v + '?'
+        : 'ล้าง' + what + 'ของ ' + n + ' ราย?';
+      if (act === 'bulk-group') ask = change('กลุ่ม', form.elements.bulk_group.value.trim());
+      if (act === 'bulk-retention') ask = change('ระยะเวลาเก็บ', form.elements.bulk_retention.value.trim());
+      if (act === 'bulk-delete') ask = 'ลบลูกค้า ' + n + ' ราย? (กู้คืนได้จาก “ลูกค้าที่ลบแล้ว”)';
       if (!n) { window.alert('ยังไม่ได้เลือกลูกค้า'); e.preventDefault(); }
       else if (act === 'storage' && !to.value) { window.alert('ยังไม่ได้เลือกที่เก็บใหม่'); e.preventDefault(); }
       else if (!window.confirm(ask)) e.preventDefault();
