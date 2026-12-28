@@ -268,6 +268,24 @@ _JS = r'''
       const pill = pills.find(c => c.dataset.mode === old.mode);
       if (pill) { mode = old.mode; press(pill); }
     }
+    /* A search that shows nothing says why: hidden by a filter, or deleted (and can be restored) */
+    const find = (q, shown) => {
+      const hint = $('[data-find-hint]'), box = $('.cust-deleted');
+      let gone = 0;
+      $$('li[data-gone]').forEach(li => {
+        li.hidden = !!q && !li.textContent.toLocaleLowerCase('th').includes(q);
+        if (!li.hidden && q) gone++;
+      });
+      if (box && gone) box.open = true;
+      if (!hint) return;
+      hint.hidden = !q || shown > 0;
+      if (hint.hidden) return;
+      const hiddenRows = $$('tbody tr[data-status]', scope).filter(tr => tr.textContent.toLocaleLowerCase('th').includes(q)).length;
+      $('span', hint).textContent = hiddenRows ? 'พบ ' + hiddenRows + ' ราย แต่ตัวกรองซ่อนอยู่'
+        : gone ? 'ลูกค้านี้ถูกลบ — ติ๊กในรายการด้านบน แล้วกด “กู้คืนที่เลือก”'
+        : 'ไม่มีในแฟ้มลูกค้า — อาจถูกลบถาวรแล้ว';
+      $('[data-find-clear]', hint).hidden = !hiddenRows;
+    };
     const apply = () => {
       const q = (input ? input.value : '').trim().toLocaleLowerCase('th');
       let shown = 0;
@@ -287,6 +305,7 @@ _JS = r'''
         if (none) none.hidden = visible > 0;
       });
       if (count) count.textContent = 'แสดง ' + shown + ' รายการ';
+      if (keep) find(q, shown);
       scope.dispatchEvent(new Event('filtered'));
       if (keep) {
         try {
@@ -303,6 +322,14 @@ _JS = r'''
     if (input) input.addEventListener('input', apply);
     if (group) group.addEventListener('change', apply);
     if (store) store.addEventListener('change', apply);
+    const clear = keep && $('[data-find-clear]');
+    if (clear) clear.addEventListener('click', () => {
+      if (group) group.value = '';
+      if (store) store.value = '';
+      mode = 'all';
+      press(pills.find(c => c.dataset.mode === 'all'));
+      apply();
+    });
     apply();
   });
 
@@ -742,6 +769,13 @@ _JS = r'''
       const done = () => { restore(); document.documentElement.style.scrollBehavior = ''; };
       if (document.fonts) document.fonts.ready.then(done); else done();   /* the web font can change row heights */
     }));
+  })();
+
+  (() => {
+    const all = $('[data-gone-all]');
+    if (all) all.addEventListener('change', () => {
+      $$('input[name=gone]').forEach(b => { b.checked = all.checked && !b.closest('li').hidden; });
+    });
   })();
 
   /* Toast after a successful save */

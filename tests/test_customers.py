@@ -353,6 +353,25 @@ class CustomerWebTest(unittest.TestCase):
         self.assertIn('value="bulk-year"', page)
         self.assertIn('Bucket ที่ Huawei OBS: pks-color/{year}', page)
 
+    def test_restore_several_deleted_customers(self):
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
+        ccw.apply(form(action='save', service='cloud-backup', serial='STAYS-1', company='Stays', group='CS-M'))
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'กลุ่ม CS-M.*ทุกกลุ่ม'):     # says where it is
+            ccw.apply(form(action='save', service='cloud-backup', serial='STAYS-1', company='Again'))
+        both = ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1']
+        ccw.apply({'action': ['bulk-delete'], 'pick': both})
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        for part in ('กู้คืนลูกค้าที่ลบ (', 'value="bulk-restore"', 'data-find-hint',
+                     'name="gone" form="cust-restore" value="cloud-backup|NEW-1"'):
+            self.assertIn(part, page)
+        for bad, message in (([], 'เลือก'), (both + ['cloud-server|NOPE'], 'ไม่พบ'), (['rubbish'], 'ไม่ถูกต้อง')):
+            with self.assertRaisesRegex(cloud_settings.SettingsError, message):
+                ccw.apply({'action': ['bulk-restore'], 'gone': bad})
+        self.assertIn('2 ราย', ccw.apply({'action': ['bulk-restore'], 'gone': both}))
+        active = {(r[0], r[1]) for r in cloud_job_web.customers()}
+        self.assertTrue({tuple(p.split('|')) for p in both} <= active)
+
     def test_group_filter_on_the_page(self):
         page = cloud_check_web.render(date(2026, 12, 10))
         page = page.decode() if isinstance(page, bytes) else page

@@ -144,6 +144,8 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
 <button type="button" data-mode="fail" aria-pressed="false">ไม่ผ่าน</button><button type="button" data-mode="none" aria-pressed="false">ยังไม่ตรวจ</button>
 <button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button><button type="button" data-mode="paused" aria-pressed="false">หยุดตรวจ</button></div>
 {group_select([groups.get((s, n), '') for s, n, *_ in master])}{storage_select([storage.get((s, n), '-') for s, n, *_ in master])}<span data-count class="count"></span></div>
+<p class="find-hint no-print" data-find-hint hidden><span></span>
+<button type="button" class="btn btn-quiet btn-xs" data-find-clear>ล้างตัวกรอง</button></p>
 {bulk}<div id="customer-tables">{"".join(tables)}</div></section>'''
 
 

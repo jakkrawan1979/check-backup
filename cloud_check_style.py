@@ -352,8 +352,14 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
 .cust-bulk .bulk-field{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cust-bulk .bulk-field select,.cust-bulk .bulk-field input{width:auto;max-width:220px}
 .cust-bulk .bulk-field input[name=year_from]{width:6em}
+.cust-restore{display:flex;gap:12px;align-items:center;margin:10px 0}
+.cust-deleted li[hidden]{display:none}
+.find-hint{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px;color:var(--fail);font-weight:600}
+.find-hint[hidden]{display:none}
 .cust-bulk .pick-all{display:flex;gap:8px;align-items:center;font-weight:600}
-input[type=checkbox][data-pick-all],td.pick input{width:18px;height:18px;min-height:0;padding:0}
+input[type=checkbox][data-pick-all],td.pick input,.cust-deleted input[type=checkbox]{width:18px;height:18px;min-height:0;padding:0;flex:none}
+.cust-deleted label{display:flex;flex-direction:row;gap:8px;align-items:center;margin:0}
+.cust-deleted summary.btn{display:inline-block;color:var(--teal-dark)}
 .toolbar select.group-filter{width:auto;min-width:150px}
 #cust-dlg{width:min(620px,calc(100vw - 24px))}
 .cust-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;padding:18px 22px}

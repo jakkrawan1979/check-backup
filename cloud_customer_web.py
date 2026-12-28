@@ -227,7 +227,7 @@ def _bulk_edit(data, action):
                     ON CONFLICT(service,serial) DO UPDATE SET retention=excluded.retention,
                     updated_at=excluded.updated_at''', (service, serial, value, _stamp()[4:]))
     if action == 'bulk-delete':
-        return f'ลบ {len(picks)} รายแล้ว — กู้คืนได้จาก “ลูกค้าที่ลบแล้ว”'
+        return f'ลบ {len(picks)} รายแล้ว — กู้คืนได้จาก “กู้คืนลูกค้าที่ลบ”'
     what = 'กลุ่ม' if action == 'bulk-group' else 'ระยะเวลาเก็บ'
     return f'{"เปลี่ยน" if value else "ล้าง"}{what} {len(picks)} ราย' + (f' เป็น {value}' if value else '') + ' แล้ว'
 
@@ -274,6 +274,28 @@ def _bulk_year(data):
     cloud_settings.save_config(config)
     to = 'ตามปีอัตโนมัติ ({year})' if new == cloud_auto_check.YEAR else new
     return f'เปลี่ยนปี {old} เป็น {to} แล้ว {changed} ช่อง ({len(customers)} ราย)'
+
+
+def _bulk_restore(data):
+    """Bring back the ticked deleted customers."""
+    picks = []
+    for value in data.get('gone', []):
+        service, sep, serial = value.partition('|')
+        if not sep or service not in cloud_job_web.SERVICES or not SERIAL_RE.match(serial):
+            raise Error('รายการที่เลือกไม่ถูกต้อง')
+        picks.append((service, serial))
+    if not picks:
+        raise Error('ยังไม่ได้เลือกลูกค้าที่จะกู้คืน')
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        raise Error('ไม่พบฐานข้อมูล jobs.sqlite3')
+    with closing(sqlite3.connect(db_path)) as db, db:          # all of them or none
+        db.executescript(cloud_customer_import.SCHEMA)
+        for service, serial in picks:
+            if not db.execute('UPDATE customers SET active=1, imported_at=? WHERE service=? AND serial=?',
+                              (_stamp(), service, serial)).rowcount:
+                raise Error(f'ไม่พบลูกค้า {serial}')
+    return f'กู้คืน {len(picks)} รายแล้ว'
 
 
 def _set_paused(data, pause):
@@ -355,14 +377,20 @@ def toolbar(day, notice=None):
     restore = ''
     if gone:
         items = ''.join(
-            f'<li><span><b>{_h(serial)}</b> {_h(company)} <small>({cloud_job_web.SERVICES.get(svc, _h(svc))})</small></span>'
+            f'<li data-gone><label><input type="checkbox" name="gone" form="cust-restore" value="{_h(svc)}|{_h(serial)}"> '
+            f'<b>{_h(serial)}</b> {_h(company)} <small>({cloud_job_web.SERVICES.get(svc, _h(svc))})</small></label>'
             f'<form method="post" action="/customers"><input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
             f'<input type="hidden" name="date" value="{_h(day)}">'
             f'<input type="hidden" name="service" value="{_h(svc)}"><input type="hidden" name="serial" value="{_h(serial)}">'
             f'<span class="cust-gone"><button class="btn btn-quiet btn-xs" name="action" value="restore">กู้คืน</button>'
             f'<button class="btn btn-danger btn-xs" name="action" value="purge" data-cust-purge="{_h(serial)}">ลบถาวร</button>'
             f'</span></form></li>' for svc, serial, company in gone)
-        restore = (f'<details class="cust-deleted"><summary>ลูกค้าที่ลบแล้ว ({len(gone)})</summary>'
+        restore = (f'<details class="cust-deleted"><summary class="btn btn-quiet btn-sm">กู้คืนลูกค้าที่ลบ ({len(gone)})</summary>'
+                   f'<form method="post" action="/customers" id="cust-restore" class="cust-restore">'
+                   f'<input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
+                   f'<input type="hidden" name="date" value="{_h(day)}">'
+                   f'<label><input type="checkbox" data-gone-all> เลือกทั้งหมด</label>'
+                   f'<button class="btn btn-teal btn-sm" name="action" value="bulk-restore">กู้คืนที่เลือก</button></form>'
                    f'<ul>{items}</ul></details>')
     return (f'{message}<div class="cust-bar no-print"><button type="button" class="btn btn-teal btn-sm" data-cust-add>'
             f'+ เพิ่มลูกค้า</button><small>ลบแล้วกู้คืนได้จนกว่าจะลบถาวร · การตรวจอัตโนมัติใช้รายชื่อนี้ตั้งแต่รอบถัดไป</small>'
@@ -551,6 +579,8 @@ def apply(data):
         return _set_paused(data, action == 'pause')
     if action == 'storage':
         return _set_storage(data)
+    if action == 'bulk-restore':
+        return _bulk_restore(data)
     if action == 'bulk-year':
         return _bulk_year(data)
     if action in ('bulk-group', 'bulk-retention', 'bulk-delete'):
@@ -578,7 +608,7 @@ def apply(data):
                 raise Error(f'ไม่พบลูกค้า {serial}')
             db.execute('UPDATE customers SET active=?, imported_at=? WHERE service=? AND serial=?',
                        (0 if action == 'delete' else 1, _stamp(), service, serial))
-            return (f'ลบ {serial} แล้ว — กู้คืนได้จาก “ลูกค้าที่ลบแล้ว”' if action == 'delete'
+            return (f'ลบ {serial} แล้ว — กู้คืนได้จาก “กู้คืนลูกค้าที่ลบ”' if action == 'delete'
                     else f'กู้คืน {serial} แล้ว')
         if action == 'purge':
             if not row:
@@ -637,7 +667,10 @@ def apply(data):
                 db.execute(f'UPDATE {table} SET service=?, serial=? WHERE service=? AND serial=?',
                            (service, serial, orig_service, orig_serial))
         elif not editing and row and row[0]:
-            raise Error(f'มีลูกค้า Serial {serial} ใน{cloud_job_web.SERVICES[service]}อยู่แล้ว — กด “แก้ไข” ที่แถวนั้นแทน')
+            found = stored_groups().get((service, serial))
+            where = f'อยู่ในกลุ่ม {found} ' if found else ''
+            raise Error(f'มีลูกค้า Serial {serial} ใน{cloud_job_web.SERVICES[service]}อยู่แล้ว {where}— ค้นหา Serial '
+                        'แล้วเลือก “ทุกกลุ่ม” จากนั้นกด “แก้ไข” ที่แถวนั้นแทน')
         db.execute('''INSERT INTO customers VALUES (?,?,?,?,?,?,?,1,?)
             ON CONFLICT(service,serial) DO UPDATE SET accid=excluded.accid, company=excluded.company,
             add_1=excluded.add_1, add_2=excluded.add_2, size=excluded.size, active=1, imported_at=excluded.imported_at''',
