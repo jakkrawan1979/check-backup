@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import json
 
 import cloud_alerts
+import cloud_auto_check
 import cloud_customer_detail
 import cloud_customer_web
 import cloud_export
@@ -135,6 +136,38 @@ def _hero(day, results, unchecked):
 </div></div></section>'''
 
 
+NO_PLACE = 'ไม่พบที่เก็บ'
+
+
+def _place(service, row, chosen):
+    """The storage a result row belongs to. Result files written before "storage" was saved are read as well."""
+    if row.get('storage'):
+        return str(row['storage'])
+    bucket = str((row.get('backup') or {}).get('bucket') or '')
+    if bucket:                                  # other storages' buckets are stored as "Name:bucket"
+        return bucket.split(':', 1)[0] if ':' in bucket else cloud_auto_check.MAIN_NAMES.get(service, service)
+    return chosen.get((service, str(row.get('serial', '')))) or NO_PLACE
+
+
+def _tapes(service, rows):
+    """One strip of cells per storage, with its own count of passes."""
+    chosen = cloud_customer_web.storage_labels()
+    groups = {}
+    for i, r in enumerate(rows):
+        word = "pass" if r.get("status") == "pass" else "fail"
+        said = "ผ่าน" if word == "pass" else "ไม่ผ่าน"
+        serial = esc(str(r.get("serial", "")), quote=True)
+        groups.setdefault(_place(service, r, chosen), []).append(
+            (word, f'<a href="#r-{service}-{i}" class="{word}" data-tip="{serial} · {said}" '
+                   f'aria-label="{serial} {said}"></a>'))
+    out = []
+    for name, cells in sorted(groups.items(), key=lambda g: (g[0] == NO_PLACE, -len(g[1]), g[0])):
+        passed = sum(word == 'pass' for word, _ in cells)
+        out.append(f'<p class="place"><b>{esc(name)}</b> <span>ผ่าน {passed} / {len(cells)}</span></p>'
+                   f'<div class="tape">{"".join(cell for _, cell in cells)}</div>')
+    return ''.join(out)
+
+
 def _card(service, label, item):
     icon = f'<span class="card-icon{" violet" if service == "cloud-backup" else ""}">{ICON["server" if service == "cloud-server" else "backup"]}</span>'
     if item is None:
@@ -149,12 +182,7 @@ def _card(service, label, item):
         badge = f'<span class="badge fail">ไม่ผ่าน {failed} ราย</span>'
     else:
         badge = '<span class="badge pass">ผ่านทั้งหมด</span>'
-    cells = ''.join(
-        f'<a href="#r-{service}-{i}" class="{"pass" if r.get("status") == "pass" else "fail"}" '
-        f'data-tip="{esc(str(r.get("serial", "")), quote=True)} · {"ผ่าน" if r.get("status") == "pass" else "ไม่ผ่าน"}" '
-        f'aria-label="{esc(str(r.get("serial", "")), quote=True)} {"ผ่าน" if r.get("status") == "pass" else "ไม่ผ่าน"}"></a>'
-        for i, r in enumerate(rows))
-    tape = f'<div class="tape">{cells}</div>' if rows else ''
+    tape = _tapes(service, rows)
     error = f'<p class="error">สาเหตุ: {esc(str(item["error"]))}</p>' if item.get('error') else ''
     fail_n = f'<span class="fail-n">ไม่ผ่าน {failed}</span>' if failed else ''
     return f'''<article class="card"><div class="card-top">{icon}{badge}</div>

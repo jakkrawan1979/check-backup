@@ -40,7 +40,7 @@ def _backup(found):
     return info
 
 
-def save(service, rows=None, error=None, observed_at=None, details=None):
+def save(service, rows=None, error=None, observed_at=None, details=None, places=None):
     if service not in SERVICES:
         raise ValueError('invalid service')
     observed_at = observed_at or datetime.now(BKK)
@@ -57,6 +57,8 @@ def save(service, rows=None, error=None, observed_at=None, details=None):
         backup = _backup((details or {}).get(serial))
         if backup:
             records[-1]['backup'] = backup
+        if (places or {}).get(str(serial)):
+            records[-1]['storage'] = str(places[str(serial)])
     if error:
         state = 'incomplete'
     elif not records:

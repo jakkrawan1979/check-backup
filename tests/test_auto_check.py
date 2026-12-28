@@ -462,6 +462,14 @@ class AutoCheckTest(unittest.TestCase):
         self.config['providers'][0]['enabled'] = False
         self.assertNotIn('obs-1', [t.get('provider_id') for t in cac.service_targets(self.config, 'cloud-server')])
 
+    def test_each_result_says_where_the_customer_backs_up(self):
+        self.run_check()
+        stored = {r['serial']: r.get('storage') for r in self.history()['rows']}
+        for row in self.history()['rows']:
+            if row['status'] == 'pass':
+                self.assertEqual(stored[row['serial']], 'IDrive e2', row)
+        self.assertIn(None, stored.values())        # a customer with no bucket anywhere has no place
+
     def test_probe_one_storage(self):
         def probe(storage='main', bucket='', serial='12-3456'):
             return cac.probe_storage(self.config, 'cloud-backup', storage, serial, bucket, self.env, None, NOW)
