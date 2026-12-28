@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Version on the page**: the `v…` button beside the title lists what each version changed. Add an entry at the top
+  of `RELEASES` in `cloud_version.py` with every user-visible change.
 - **Storages with their own XML namespace** (e.g. Huawei OBS) are now read; before, they showed as connected with
   0 buckets.
 - **Move a customer to another cloud provider** (ผู้ให้บริการที่ใช้ in the edit dialog): the customer is then checked

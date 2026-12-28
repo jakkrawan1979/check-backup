@@ -19,6 +19,7 @@ import cloud_job_web
 import cloud_providers_web
 import cloud_settings_web
 import cloud_stats
+import cloud_version
 from cloud_check_history import DATA_DIR, read
 from cloud_check_style import STYLE
 from cloud_check_ui import script
@@ -79,7 +80,7 @@ def today_bkk():
 
 def _navbar(day=None):
     return f'''<header class="navbar"><div class="wrap">
-<a class="logo" href="/"><span class="logo-mark">{ICON['logo']}</span><span><b>Cloud Check</b><small>ผลตรวจสำรองข้อมูลรายวัน</small></span></a>
+<div class="brandbox"><a class="logo" href="/"><span class="logo-mark">{ICON['logo']}</span><span><b>Cloud Check</b><small>ผลตรวจสำรองข้อมูลรายวัน</small></span></a>{cloud_version.badge()}</div>
 <nav class="navlinks" aria-label="เมนูหลัก"><a href="#overview">ภาพรวม</a>
 <details class="dropdown"><summary>รายงาน</summary><div class="dropdown-menu">
 <a href="#daily">ผลตรวจรายลูกค้า<small>จาก Cron อัตโนมัติ</small></a>
