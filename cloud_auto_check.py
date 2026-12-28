@@ -583,7 +583,8 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
             text = 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'
             if serial in chosen:
                 name = next((t.get('storage_label') or service for t in targets
-                             if (t.get('provider_id') or 'main') == chosen[serial]), chosen[serial])
+                             if (t.get('provider_id') or 'main') == chosen[serial]),
+                            'ที่เก็บหลัก' if chosen[serial] == 'main' else chosen[serial])
                 text += f' ที่ {name}'
                 if chosen[serial] not in usable:
                     text = (f'ตั้งให้ตรวจที่ {name} แต่ยังตรวจที่นั่นไม่ได้ '
@@ -669,10 +670,10 @@ AWS_FOR_BACKUP = '_aws'       # not a valid provider id, so it cannot collide wi
 def service_targets(config, service):
     """The storages that hold one service's backups: targets.<service> plus enabled providers for it."""
     main = (config.get('targets') or {}).get(service)
-    out = [main] if main else []
+    out = [main] if main and not main.get('disabled') else []       # switched off on the settings page
     folder = check_folder_value(service, main) if main else None
     server = (config.get('targets') or {}).get('cloud-server')
-    if service == 'cloud-backup' and main and server:       # AWS, only for customers moved there
+    if service == 'cloud-backup' and main and server and not server.get('disabled'):       # AWS, only for customers moved there
         aws = {k: server[k] for k in ('endpoint', 'region', 'url_style', 'access_key_env', 'secret_key_env',
                                       'session_token_env') if k in server}
         out.append(dict(aws, buckets=main.get('aws_buckets') or {}, folder=folder, storage_label='AWS S3',

@@ -4,6 +4,7 @@ Keys are never shown or taken here: the page shows the command that stores them 
 endpoint, or deleting it, removes its stored keys.
 """
 import json
+import os
 from urllib.parse import urlencode
 
 import cloud_auto_check
@@ -14,6 +15,7 @@ import cloud_settings_web
 from cloud_settings_web import _h
 
 GROUPS = {'cloud-server': 'Cloud-Server', 'cloud-backup': 'Cloud-Backup'}
+MAIN = {'cloud-server': 'AWS S3', 'cloud-backup': 'IDrive e2'}       # the storages set up on the VM
 
 
 def _presets_json():
@@ -63,6 +65,49 @@ def _small_form(action, pid, label, cls='btn-quiet', confirm=''):
             f'<button class="btn btn-sm {cls}"{data}>{label}</button></form>')
 
 
+def _env():
+    return {**os.environ, **cloud_settings.read_env()}
+
+
+def _main_targets(config):
+    targets = (config or {}).get('targets') or {}
+    return [(s, targets[s]) for s in MAIN if (targets.get(s) or {}).get('endpoint')]
+
+
+def _main_keys(target, env):
+    return bool(env.get(target.get('access_key_env', '')) and env.get(target.get('secret_key_env', '')))
+
+
+def _main_rows(config, env):
+    rows = []
+    for service, target in _main_targets(config):
+        keys, on = _main_keys(target, env), not target.get('disabled')
+        state = '<span class="badge pass">เปิด</span>' if on else '<span class="badge none">ปิด</span>'
+        key_state = ('<span class="badge pass">คีย์ตั้งแล้ว</span>' if keys
+                     else '<span class="badge fail">ยังไม่ตั้งคีย์</span>')
+        off = (f'ปิดใช้ {MAIN[service]}? ลูกค้า {GROUPS[service]} จะไม่ถูกตรวจที่นี่อีก'
+               + (' และลูกค้า Cloud-Backup ที่ย้ายมา AWS ก็จะตรวจไม่ได้' if service == 'cloud-server' else ''))
+        rows.append(f'''<tr><td><b>{MAIN[service]}</b><br><small>ที่เก็บหลัก (ตั้งค่าบน VM)</small></td>
+<td>{GROUPS[service]}</td>
+<td><code>{_h(target.get("endpoint"))}</code><br><small>region {_h(target.get("region"))} · {_h(target.get("url_style", "virtual"))}</small></td>
+<td>{state} {key_state}</td>
+<td class="provider-actions">{_small_form("main-test", service, "ทดสอบการเชื่อมต่อ") if keys else ""}
+{_small_form("main-toggle", service, "ปิดใช้" if on else "เปิดใช้", confirm=off if on else "")}</td></tr>''')
+    return rows
+
+
+def _require_covered(config):
+    """Refuse a change that leaves a service whose main storage is off with nothing that can check it."""
+    env = _env()
+    for service, target in _main_targets(config):
+        if target.get('disabled') and not any(
+                _main_keys(t, env) for t in cloud_auto_check.service_targets(config, service)
+                if not t.get('only_chosen')):
+            raise cloud_providers.ProviderError(
+                f'ทำไม่ได้: ลูกค้า {GROUPS[service]} จะไม่มีที่เก็บที่ตรวจได้เลย — ต้องมีผู้ให้บริการอื่นของกลุ่มนี้'
+                f'ที่เปิดใช้และตั้งคีย์แล้ว หรือเปิดใช้ {MAIN[service]} ไว้')
+
+
 def section(notice=None):
     config = cloud_settings.load_config()
     message = cloud_settings_web.notice_html(cloud_settings_web.take_notice(notice, 'providers'))
@@ -71,7 +116,7 @@ def section(notice=None):
                 '(setup-auto-check.sh) แล้วจึงเพิ่มผู้ให้บริการอื่นได้</p></section>')
     env = cloud_settings.read_env()
     items = cloud_providers.providers(config)
-    rows = []
+    rows = _main_rows(config, _env())
     for p in items:
         keys = cloud_providers.has_keys(p, env)
         preset = cloud_providers.PRESETS.get(p.get('preset'), cloud_providers.PRESETS['custom'])[0]
@@ -90,9 +135,11 @@ def section(notice=None):
 <details><summary>แก้ไข {_h(p.get("label"))}</summary>{_form(p)}</details></td></tr>''')
     table = (f'''<div class="tablewrap"><table class="providers"><thead><tr><th>ผู้ให้บริการ</th><th>กลุ่มลูกค้า</th>
 <th>Endpoint</th><th>สถานะ</th><th></th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>''' if rows else
-             '<p class="count">ยังไม่มีผู้ให้บริการอื่น — ตอนนี้ตรวจเฉพาะ AWS S3 (Cloud-Server) และ IDrive e2 (Cloud-Backup)</p>')
+             '')
+    if not items:
+        table += '<p class="count">ยังไม่มีผู้ให้บริการอื่น — ตอนนี้ตรวจเฉพาะ AWS S3 (Cloud-Server) และ IDrive e2 (Cloud-Backup)</p>'
     add = ('' if len(items) >= cloud_providers.MAX_PROVIDERS else
-           f'<details class="provider-add"{" open" if not rows else ""}><summary class="btn btn-teal btn-sm">+ เพิ่มผู้ให้บริการ</summary>{_form()}</details>')
+           f'<details class="provider-add"{" open" if not items else ""}><summary class="btn btn-teal btn-sm">+ เพิ่มผู้ให้บริการ</summary>{_form()}</details>')
     return f'''<section id="providers" class="panel entry settings" data-presets="{_presets_json()}">{message}
 <p class="lead">ตรวจ bucket บนผู้ให้บริการที่รองรับ S3 API เพิ่มเติม เช่น Wasabi, Backblaze B2, Cloudflare R2, DigitalOcean Spaces
 — แต่ละรายตรวจลูกค้ากลุ่มที่เลือก (หา bucket ตาม serial เหมือนเดิม) ลูกค้าผ่านเมื่อพบไฟล์สำรองใหม่ในที่เก็บใดที่หนึ่ง</p>
@@ -114,21 +161,24 @@ def _clear_keys(pid):
     return bool(names)
 
 
-def test(provider):
-    """(text, ok) after listing the provider's buckets with its stored keys."""
-    env = cloud_settings.read_env()
-    target = cloud_providers.as_target(provider)
-    if not cloud_providers.has_keys(provider, env):
-        return f'{provider["label"]}: ยังไม่ได้ตั้งคีย์', False
+def _test(label, target, keys, env):
+    """(text, ok) after listing the storage's buckets with its stored keys."""
+    if not keys:
+        return f'{label}: ยังไม่ได้ตั้งคีย์', False
     client = cloud_auto_check.Client(target['endpoint'], target['region'], env[target['access_key_env']],
-                                     env[target['secret_key_env']], target['url_style'], None,
-                                     env.get(target['session_token_env']) or None)
+                                     env[target['secret_key_env']], target.get('url_style', 'virtual'), None,
+                                     env.get(target.get('session_token_env') or '') or None)
     try:
         buckets = client.list_buckets()
     except cloud_auto_check.CheckError as exc:
-        return f'{provider["label"]}: เชื่อมต่อไม่ได้ — {exc}', False
+        return f'{label}: เชื่อมต่อไม่ได้ — {exc}', False
     shown = ', '.join(buckets[:15]) + (f' … (+{len(buckets) - 15})' if len(buckets) > 15 else '')
-    return f'{provider["label"]}: เชื่อมต่อได้ เห็น {len(buckets)} bucket' + (f' — {shown}' if buckets else ''), True
+    return f'{label}: เชื่อมต่อได้ เห็น {len(buckets)} bucket' + (f' — {shown}' if buckets else ''), True
+
+
+def test(provider):
+    env = cloud_settings.read_env()
+    return _test(provider['label'], cloud_providers.as_target(provider), cloud_providers.has_keys(provider, env), env)
 
 
 def apply(data):
@@ -150,22 +200,38 @@ def apply(data):
         command = f'sudo -u deploy python3 /home/deploy/cloud-check/cloud_providers.py --keys {provider["id"]}'
         return f'เพิ่ม {provider["label"]} แล้ว — ตั้งคีย์บน VM: {command}', True
     pid = fields['id'].lower()
+    if action in ('main-test', 'main-toggle'):
+        target = dict(_main_targets(config)).get(pid)
+        if target is None:
+            raise cloud_providers.ProviderError('ไม่พบที่เก็บหลักนี้')
+        if action == 'main-test':
+            return _test(MAIN[pid], target, _main_keys(target, _env()), _env())
+        if target.pop('disabled', False):
+            cloud_settings.save_config(config)
+            return f'เปิดใช้ {MAIN[pid]} แล้ว', True
+        target['disabled'] = True
+        _require_covered(config)
+        cloud_settings.save_config(config)
+        return f'ปิดใช้ {MAIN[pid]} แล้ว — มีผลตั้งแต่การตรวจรอบถัดไป', True
     old = by_id.get(pid)
     if old is None:
         raise cloud_providers.ProviderError('ไม่พบผู้ให้บริการนี้ (อาจถูกลบไปแล้ว) — โหลดหน้าใหม่')
     if action == 'edit':
         new = cloud_providers.clean(fields, set(by_id) - {pid})
         new['buckets'] = old.get('buckets') or {}
-        cleared = new['endpoint'] != old.get('endpoint') and _clear_keys(pid)
         items[items.index(old)] = new
+        _require_covered(config)
+        cleared = new['endpoint'] != old.get('endpoint') and _clear_keys(pid)
         cloud_settings.save_config(config)
         return (f'บันทึก {new["label"]} แล้ว' + (' — endpoint เปลี่ยน จึงลบคีย์เดิม ตั้งคีย์ใหม่บน VM' if cleared else '')), True
     if action == 'toggle':
         old['enabled'] = not old.get('enabled')
+        _require_covered(config)
         cloud_settings.save_config(config)
         return f'{"เปิด" if old["enabled"] else "ปิด"}ใช้ {old.get("label")} แล้ว', True
     if action == 'delete':
         items.remove(old)
+        _require_covered(config)
         cloud_settings.save_config(config)
         _clear_keys(pid)
         return f'ลบ {old.get("label")} และคีย์ของรายนี้แล้ว', True

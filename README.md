@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Main storages on the providers page**: AWS S3 and IDrive e2 are listed with a connection test and ปิดใช้ / เปิดใช้.
+  A main storage cannot be switched off while no other enabled provider with keys covers that customer group.
 - **Version on the page**: the `v…` button beside the title lists what each version changed. Add an entry at the top
   of `RELEASES` in `cloud_version.py` with every user-visible change.
 - **Storages with their own XML namespace** (e.g. Huawei OBS) are now read; before, they showed as connected with
