@@ -4,6 +4,7 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Customer filters are kept**: the chosen group, status and search text stay after saving a customer (per browser tab).
 - **Move to any storage**: the customer dialog offers every storage, also those of the other customer group
   (e.g. a Cloud-Server customer to Huawei OBS set up for Cloud-Backup, or to IDrive e2). A storage borrowed this way is
   searched only for customers moved to it and keeps its own bucket list.
