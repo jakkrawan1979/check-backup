@@ -88,13 +88,28 @@ _JS = r'''
     const f = $('form', dlg);
     const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'group', 'storage', 'bucket', 'items', 'retention', 'note'];
     /* only the storages that check the chosen service are offered */
-    const forService = () => $$('[data-for-service]', dlg).forEach(l => {
-      const on = l.dataset.forService === f.elements.service.value;
-      l.hidden = !on;
-      const input = $('input', l);
-      if (input) input.disabled = !on; else l.disabled = !on;
-      if (!on && l.selected) f.elements.storage.value = '';
-    });
+    const forService = () => {
+      const service = f.elements.service.value, picked = f.elements.storage.value;
+      $$('option[data-for-service]', dlg).forEach(o => {
+        const on = o.dataset.forService === service;
+        o.hidden = o.disabled = !on;
+      });
+      pick(picked);
+    };
+    /* the same id can appear once per service: choose the one that is offered now */
+    const pick = value => {
+      const found = Array.from(f.elements.storage.options).find(o => o.value === value && !o.disabled);
+      if (found) found.selected = true; else f.elements.storage.value = '';
+      /* one bucket box per storage would be a long list: show the chosen one (or the group's own) */
+      $$('label[data-storage]', dlg).forEach(l => {
+        const chosen = f.elements.storage.value;
+        const on = l.dataset.forService === f.elements.service.value &&
+          (chosen ? l.dataset.storage === chosen : l.dataset.borrowed !== '1');
+        l.hidden = !on;
+        $('input', l).disabled = !on;
+      });
+    };
+    f.elements.storage.addEventListener('change', () => pick(f.elements.storage.value));
     const testButton = $('[data-bucket-test]', dlg), testResult = $('[data-test-result]', dlg);
     testButton.addEventListener('click', () => {
       const body = new URLSearchParams(new FormData(f));
@@ -115,8 +130,9 @@ _JS = r'''
       c = c || {};
       keys.forEach(k => { if (f.elements[k]) f.elements[k].value = c[k] !== undefined ? c[k] : (k === 'service' ? f.elements[k].value : ''); });
       Array.from(f.elements).filter(el => el.name.startsWith('bucket_')).forEach(el => { el.value = c[el.name] || ''; });
+      f.elements.storage.value = '';
       forService();
-      f.elements.storage.value = c.storage || '';
+      pick(c.storage || '');
       f.elements.orig_service.value = edit ? c.service : '';
       f.elements.orig_serial.value = edit ? c.serial : '';
       $('[data-cust-title]', dlg).textContent = edit ? 'แก้ไขลูกค้า ' + c.serial : 'เพิ่มลูกค้า';

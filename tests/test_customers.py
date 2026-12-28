@@ -179,6 +179,31 @@ class CustomerWebTest(unittest.TestCase):
         ccw.apply(form(action='purge', service='cloud-backup', serial='NEW-1'))
         self.assertEqual(cloud_settings.load_config()['targets']['cloud-backup']['aws_buckets'], {})
 
+    def test_move_a_server_customer_to_storages_of_the_other_group(self):
+        config = cloud_settings.load_config()
+        config['providers'] = [{'id': 'obs-1', 'label': 'Huawei OBS', 'service': 'cloud-backup', 'enabled': True,
+                                'buckets': {'WA-TA-00': 'backup-side'}}]
+        config['targets']['cloud-backup'] = {'endpoint': 'https://e2.example.com'}
+        cloud_settings.save_config(config)
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        for value in ('_idrive', 'obs-1'):
+            self.assertIn(f'<option value="{value}" data-for-service="cloud-server">', page)
+
+        def save(**fields):
+            ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name',
+                           orig_service='cloud-server', orig_serial='WA-TA-00', **fields))
+
+        save(storage='obs-1', **{'bucket_obs-1': 'server-side'})
+        config = cloud_settings.load_config()
+        self.assertEqual(config['providers'][0]['moved_buckets'], {'WA-TA-00': 'server-side'})
+        self.assertEqual(config['providers'][0]['buckets'], {'WA-TA-00': 'backup-side'})
+        self.assertEqual(ccw.storage_labels(), {('cloud-server', 'WA-TA-00'): 'Huawei OBS'})
+        save(storage='_idrive', bucket__idrive='e2-bucket')
+        self.assertEqual(ccw.storage_labels(), {('cloud-server', 'WA-TA-00'): 'IDrive e2'})
+        config = cloud_settings.load_config()
+        self.assertEqual(config['targets']['cloud-server']['idrive_buckets'], {'WA-TA-00': 'e2-bucket'})
+
     def test_pause_and_resume_several(self):
         ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
         picks = {'action': ['pause'], 'pick': ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1'],

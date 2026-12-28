@@ -449,6 +449,19 @@ class AutoCheckTest(unittest.TestCase):
         self.assertIn('AWS S3:bk-12-3456-daily', rows['12-3456']['detail'])
         self.assertNotIn('AWS S3:', str([r for s, r in rows.items() if s != '12-3456']))
 
+    def test_any_storage_can_be_borrowed_from_the_other_group(self):
+        main = self.config['targets']['cloud-backup']
+        self.config['targets']['cloud-server'] = dict(main, access_key_env='AWS_K', secret_key_env='AWS_S')
+        self.config['providers'] = [{'id': 'obs-1', 'label': 'Huawei OBS', 'service': 'cloud-backup', 'enabled': True,
+                                     'endpoint': main['endpoint'], 'region': main['region'], 'url_style': 'path',
+                                     'buckets': {'1': 'own'}, 'moved_buckets': {'2': 'moved'}}]
+        found = {t.get('provider_id'): t for t in cac.service_targets(self.config, 'cloud-server')}
+        self.assertEqual(sorted(k for k in found if k), ['_idrive', 'obs-1'])
+        self.assertTrue(found['_idrive']['only_chosen'] and found['obs-1']['only_chosen'])
+        self.assertEqual(found['obs-1']['buckets'], {'2': 'moved'})           # not the other group's own list
+        self.config['providers'][0]['enabled'] = False
+        self.assertNotIn('obs-1', [t.get('provider_id') for t in cac.service_targets(self.config, 'cloud-server')])
+
     def test_probe_one_storage(self):
         def probe(storage='main', bucket='', serial='12-3456'):
             return cac.probe_storage(self.config, 'cloud-backup', storage, serial, bucket, self.env, None, NOW)
