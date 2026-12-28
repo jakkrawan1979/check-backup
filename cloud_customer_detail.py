@@ -120,6 +120,9 @@ def body(service, serial, day, thai_date, icon_back='', notice=None):
     edit = (cloud_customer_web.edit_button(service, serial, accid, company, add1, add2, size, bucket, extra)
             .replace('btn-xs', 'btn-sm').replace('>แก้ไข<', '>แก้ไขข้อมูล<') if row and active else '')
     gone = '' if active else '<span class="badge none">ลบออกจากแฟ้มหลักแล้ว</span>'
+    stop = cloud_customer_web.paused().get((service, serial))
+    if active and stop:
+        gone = f'<span class="badge none">หยุดตรวจ{_h(" — " + stop[0]) if stop[0] else ""}</span>'
     address = ' '.join(x for x in (add1, add2) if x)
     group = cloud_customer_web.groups().get((service, serial), '')
 

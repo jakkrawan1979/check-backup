@@ -406,6 +406,17 @@ class AutoCheckTest(unittest.TestCase):
         self.assertEqual(self.history()['state'], 'complete')
         self.assertEqual(rows['12-3456']['status'], 'pass')
 
+    def test_paused_customers_are_not_checked(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript(cac.PAUSE_SCHEMA)
+            db.execute("INSERT INTO customer_paused VALUES ('cloud-backup','12-3456','moved','2026-12-10')")
+        _, out = self.run_check()
+        serials = [r['serial'] for r in self.history()['rows']]
+        self.assertNotIn('12-3456', serials)
+        self.assertIn('12-3457', serials)
+        self.assertIn('หยุดตรวจ 1 ราย: 12-3456', out)
+        self.assertNotIn('bk-12-3456-daily', out)          # their bucket is not reported as nobody's
+
     def test_check_folder_setting(self):
         self.assertEqual(cac.check_folder('cloud-backup', {}), '$BACKUP')
         self.assertEqual(cac.check_folder('cloud-server', {}), '')

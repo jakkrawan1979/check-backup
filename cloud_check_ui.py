@@ -87,11 +87,20 @@ _JS = r'''
     if (!dlg) return;
     const f = $('form', dlg);
     const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'group', 'bucket', 'items', 'retention', 'note'];
+    /* only the storages that check the chosen service are offered */
+    const forService = () => $$('[data-for-service]', dlg).forEach(l => {
+      const on = l.dataset.forService === f.elements.service.value;
+      l.hidden = !on;
+      $('input', l).disabled = !on;
+    });
+    f.elements.service.addEventListener('change', forService);
     const open = c => {
       f.reset();
       const edit = !!c;
       c = c || {};
       keys.forEach(k => { if (f.elements[k]) f.elements[k].value = c[k] !== undefined ? c[k] : (k === 'service' ? f.elements[k].value : ''); });
+      Array.from(f.elements).filter(el => el.name.startsWith('bucket_')).forEach(el => { el.value = c[el.name] || ''; });
+      forService();
       f.elements.orig_service.value = edit ? c.service : '';
       f.elements.orig_serial.value = edit ? c.serial : '';
       $('[data-cust-title]', dlg).textContent = edit ? 'แก้ไขลูกค้า ' + c.serial : 'เพิ่มลูกค้า';
@@ -158,6 +167,33 @@ _JS = r'''
   });
   if (tabs.length) select(tabs[0]);
 
+  /* Tick customers, then pause or resume them together */
+  (() => {
+    const form = $('#cust-bulk'), tables = $('#customer-tables');
+    if (!form || !tables) return;
+    const all = $('[data-pick-all]', form), label = $('[data-pick-count]', form);
+    const boxes = () => $$('input[name=pick]', tables);
+    const update = () => {
+      const visible = boxes().filter(b => !b.closest('tr').hidden), n = visible.filter(b => b.checked).length;
+      label.textContent = 'เลือก ' + n + ' ราย';
+      all.checked = n > 0 && n === visible.length;
+      all.indeterminate = n > 0 && n < visible.length;
+    };
+    all.addEventListener('change', () => {
+      boxes().forEach(b => { b.checked = all.checked && !b.closest('tr').hidden; });
+      update();
+    });
+    tables.addEventListener('change', update);
+    tables.addEventListener('filtered', update);
+    form.addEventListener('submit', e => {
+      const n = boxes().filter(b => b.checked).length;
+      const stop = e.submitter && e.submitter.value === 'pause';
+      if (!n) { window.alert('ยังไม่ได้เลือกลูกค้า'); e.preventDefault(); }
+      else if (!window.confirm((stop ? 'หยุดตรวจ ' : 'กลับมาตรวจ ') + n + ' ราย?')) e.preventDefault();
+    });
+    update();
+  })();
+
   /* Client-side table filter: text + status pills */
   $$('[data-filter-for]').forEach(bar => {
     const scope = document.getElementById(bar.dataset.filterFor);
@@ -175,6 +211,8 @@ _JS = r'''
         const okMode = mode === 'all' || tr.dataset.status === mode;
         const okGroup = !group || !group.value || tr.dataset.group === group.value;
         tr.hidden = !(okText && okMode && okGroup);
+        const tick = $('input[name=pick]', tr);
+        if (tick && tr.hidden && tick.checked) tick.checked = false;   /* never act on a row that is out of sight */
         if (!tr.hidden) shown++;
       });
       $$('.service-table', scope).forEach(t => {
@@ -183,6 +221,7 @@ _JS = r'''
         if (none) none.hidden = visible > 0;
       });
       if (count) count.textContent = 'แสดง ' + shown + ' รายการ';
+      scope.dispatchEvent(new Event('filtered'));
     };
     pills.forEach(c => c.addEventListener('click', () => {
       mode = c.dataset.mode;

@@ -16,7 +16,8 @@ TOKEN = secrets.token_urlsafe(32)
 SERVICES = {'cloud-server': 'Cloud-Server', 'cloud-backup': 'Cloud-Backup'}
 STATUSES = ('ผ่าน', 'ไม่ผ่าน', 'ไม่ผ่าน (ข้อมูลไม่มีการอับเดท)')
 PERIODS = [('day', 'รายวัน'), ('month', 'รายเดือน'), ('year', 'รายปี')]
-STATUS_LABEL = {'pass': ('pass', 'ผ่าน'), 'fail': ('fail', 'ไม่ผ่าน'), 'none': ('none', 'ยังไม่ตรวจ')}
+STATUS_LABEL = {'pass': ('pass', 'ผ่าน'), 'fail': ('fail', 'ไม่ผ่าน'), 'none': ('none', 'ยังไม่ตรวจ'),
+                'paused': ('none', 'หยุดตรวจ')}
 
 # Thai messages shown when a POST is rejected, keyed by the failing check.
 ERRORS = {
@@ -87,7 +88,8 @@ def group_select(names):
             f'{options}</select>')
 
 
-def customers_section(day, statuses, master, actions=None, toolbar='', link=None, groups=None):
+def customers_section(day, statuses, master, actions=None, toolbar='', link=None, groups=None, paused=None,
+                      bulk=''):
     """Master-list table with each customer's status for `day`.
 
     `actions(row)` returns the HTML of the edit cell for one master row; `toolbar` goes above the tables.
@@ -96,35 +98,39 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
         return (f'<section id="customers" class="panel">{toolbar}<h3>แฟ้มหลักลูกค้า</h3>'
                 '<p class="lead">ยังไม่มีลูกค้าในแฟ้มหลัก — กด “เพิ่มลูกค้า” หรือนำเข้าด้วย <code>cloud_customer_import.py</code> '
                 'กับไฟล์ CLOUD-SERVER.sql และ CLOUD-BACKUP.sql ตามขั้นตอนใน README</p></section>')
-    groups = groups or {}
+    groups, paused = groups or {}, paused or {}
     tables = []
     for service, label in SERVICES.items():
         rows = []
         for svc, serial, accid, company, add1, add2, size in master:
             if svc != service:
                 continue
-            state = statuses.get((service, serial), 'none')
+            stop = paused.get((service, serial))
+            state = 'paused' if stop else statuses.get((service, serial), 'none')
+            why = f'<br><small class="count">{h(stop[0])}</small>' if stop and stop[0] else ''
+            tick = (f'<td class="pick no-print"><input type="checkbox" name="pick" form="cust-bulk" '
+                    f'value="{h(service)}|{h(serial)}" aria-label="เลือก {h(serial)}"></td>') if bulk else ''
             cls, text = STATUS_LABEL[state]
             serial_cell = f'<a href="{h(link(service, serial))}">{h(serial)}</a>' if link else h(serial)
             group = groups.get((service, serial), '')
-            rows.append(f'<tr data-status="{state}" data-group="{h(group)}"><td>{serial_cell}</td><td>{h(accid)}</td>'
+            rows.append(f'<tr data-status="{state}" data-group="{h(group)}">{tick}<td>{serial_cell}</td><td>{h(accid)}</td>'
                         f'<td class="wrap-any">{h(company)}</td><td>{h(group) or "-"}</td><td>{h(size) or "-"}</td>'
-                        f'<td><span class="badge {cls}">{text}</span></td>'
+                        f'<td><span class="badge {cls}">{text}</span>{why}</td>'
                         f'<td class="wrap-any">{h(" ".join(x for x in (add1, add2) if x))}</td>'
                         + (f'<td class="no-print">{actions((svc, serial, accid, company, add1, add2, size))}</td>'
                            if actions else '') + '</tr>')
         if rows:
             tables.append(f'''<div class="service-table"><h3>{label} <span class="count">({len(rows)} ราย)</span></h3>
-<div class="tablewrap"><table><thead><tr><th>Serial</th><th>รหัสบัญชี</th><th>ลูกค้า</th><th>กลุ่ม</th><th>ขนาด</th><th>สถานะวันนี้</th><th>ที่อยู่</th>{'<th class="no-print"><span class="sr-only">จัดการ</span></th>' if actions else ''}</tr></thead>
+<div class="tablewrap"><table><thead><tr>{'<th class="pick no-print"><span class="sr-only">เลือก</span></th>' if bulk else ''}<th>Serial</th><th>รหัสบัญชี</th><th>ลูกค้า</th><th>กลุ่ม</th><th>ขนาด</th><th>สถานะวันนี้</th><th>ที่อยู่</th>{'<th class="no-print"><span class="sr-only">จัดการ</span></th>' if actions else ''}</tr></thead>
 <tbody>{"".join(rows)}</tbody></table><p class="noresult" hidden>ไม่มีลูกค้าที่ตรงกับตัวกรอง</p></div></div>''')
     return f'''<section id="customers" class="panel">{toolbar}
 <div class="toolbar" data-filter-for="customer-tables"><label class="sr-only" for="cust-q">ค้นหาลูกค้า</label>
 <input type="search" id="cust-q" placeholder="ค้นหา Serial รหัสบัญชี หรือชื่อลูกค้า">
 <div class="pills" role="group" aria-label="กรองสถานะ"><button type="button" data-mode="all" aria-pressed="true">ทั้งหมด</button>
 <button type="button" data-mode="fail" aria-pressed="false">ไม่ผ่าน</button><button type="button" data-mode="none" aria-pressed="false">ยังไม่ตรวจ</button>
-<button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button></div>
+<button type="button" data-mode="pass" aria-pressed="false">ผ่าน</button><button type="button" data-mode="paused" aria-pressed="false">หยุดตรวจ</button></div>
 {group_select([groups.get((s, n), '') for s, n, *_ in master])}<span data-count class="count"></span></div>
-<div id="customer-tables">{"".join(tables)}</div></section>'''
+{bulk}<div id="customer-tables">{"".join(tables)}</div></section>'''
 
 
 def _summary_panel(key, rows, first):

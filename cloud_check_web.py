@@ -321,7 +321,8 @@ def _customers(iso, statuses, master, notice):
         + cloud_customer_web.edit_button(*r, bucket=maps.get(r[0], {}).get(r[1], ''), extra=extra.get((r[0], r[1]))))
     return (cloud_job_web.customers_section(iso, statuses, master, actions, cloud_customer_web.toolbar(iso, notice),
                                             link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso),
-                                            groups=cloud_customer_web.groups())
+                                            groups=cloud_customer_web.groups(), paused=cloud_customer_web.paused(),
+                                            bulk=cloud_customer_web.bulk_bar(iso))
             + cloud_customer_web.dialog(iso))
 
 
@@ -336,7 +337,8 @@ def render(day, query='', nonce='', notice=None):
             key = (service, str(r.get('serial', '')))
             if statuses.get(key) != 'fail':
                 statuses[key] = 'pass' if r.get('status') == 'pass' else 'fail'
-    unchecked = sum(1 for svc, serial, *_ in master if (svc, serial) not in statuses)
+    stopped = cloud_customer_web.paused()
+    unchecked = sum(1 for svc, serial, *_ in master if (svc, serial) not in statuses and (svc, serial) not in stopped)
     ledger = cloud_job_web.render(iso, query, master)
     manual_at = ledger.find('<section id="manual"')
     records, manual = (ledger[:manual_at], ledger[manual_at:]) if manual_at >= 0 else (ledger, '')

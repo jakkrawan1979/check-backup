@@ -4,6 +4,11 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Bucket per storage in the customer dialog**: besides the main storage, each added provider (e.g. Huawei OBS) of
+  that customer's service has its own bucket field, for buckets whose name does not contain the serial.
+- **หยุดตรวจ / ตรวจต่อ**: tick customers in the customer list (or *เลือกทั้งหมด*, which takes the rows the search,
+  status and group filters show), give an optional reason, and press the button. Paused customers stay in the list
+  but are left out of the automatic check, its counts and notifications from the next run.
 - **Customer groups (กลุ่ม)**: CS-L, CS-M, CS-S, CS-MN or your own name, set in the edit dialog. A Cloud-Server
   customer without one gets `CS-<size>` from the master list. The result table and the customer list can be
   filtered by group.

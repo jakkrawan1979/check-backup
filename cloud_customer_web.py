@@ -13,8 +13,10 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from urllib.parse import urlencode
 
+import cloud_auto_check
 import cloud_customer_import
 import cloud_job_web
+import cloud_providers
 import cloud_settings
 import cloud_settings_web
 
@@ -70,6 +72,59 @@ def extra_info(service=None, serial=None):
                 for r in db.execute(sql, args)}
 
 
+def paused():
+    """{(service, serial): (reason, since)} of customers that are not checked."""
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        return {}
+    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_paused'").fetchone():
+            return {}
+        return {(r[0], r[1]): (r[2], r[3]) for r in db.execute('SELECT service,serial,reason,since FROM customer_paused')}
+
+
+def bulk_bar(day):
+    """Pause / resume the ticked customers. The row checkboxes belong to this form through form="cust-bulk"."""
+    return (f'<form method="post" action="/customers" id="cust-bulk" class="cust-bulk no-print">'
+            f'<input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
+            f'<input type="hidden" name="date" value="{_h(day)}">'
+            f'<label class="pick-all"><input type="checkbox" data-pick-all> เลือกทั้งหมด</label>'
+            f'<span class="count" data-pick-count>เลือก 0 ราย</span>'
+            f'<input name="reason" maxlength="200" placeholder="เหตุผล เช่น ย้ายระบบ (ไม่ใส่ก็ได้)" aria-label="เหตุผลที่หยุดตรวจ">'
+            f'<button class="btn btn-danger btn-sm" name="action" value="pause">หยุดตรวจ</button>'
+            f'<button class="btn btn-quiet btn-sm" name="action" value="resume">ตรวจต่อ</button></form>')
+
+
+def _set_paused(data, pause):
+    picks = []
+    for value in data.get('pick', []):
+        service, sep, serial = value.partition('|')
+        if not sep or service not in cloud_job_web.SERVICES or not SERIAL_RE.match(serial):
+            raise Error('รายการที่เลือกไม่ถูกต้อง')
+        picks.append((service, serial))
+    if not picks:
+        raise Error('ยังไม่ได้เลือกลูกค้า — ติ๊กช่องหน้ารายชื่อ หรือกด “เลือกทั้งหมด”')
+    reason = re.sub(r'\s+', ' ', (data.get('reason', [''])[0] or '').strip())
+    if len(reason) > 200:
+        raise Error('เหตุผลยาวเกิน 200 ตัวอักษร')
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        raise Error('ไม่พบฐานข้อมูล jobs.sqlite3')
+    with closing(sqlite3.connect(db_path)) as db, db:          # all of them or none
+        db.executescript(cloud_customer_import.SCHEMA)
+        db.executescript(cloud_auto_check.PAUSE_SCHEMA)
+        for service, serial in picks:
+            if not db.execute('SELECT 1 FROM customers WHERE service=? AND serial=? AND active=1',
+                              (service, serial)).fetchone():
+                raise Error(f'ไม่พบลูกค้า {serial}')
+            if pause:
+                db.execute('INSERT OR REPLACE INTO customer_paused VALUES (?,?,?,?)',
+                           (service, serial, reason, datetime.now(BKK).date().isoformat()))
+            else:
+                db.execute('DELETE FROM customer_paused WHERE service=? AND serial=?', (service, serial))
+    return f'{"หยุดตรวจ" if pause else "กลับมาตรวจ"} {len(picks)} รายแล้ว — มีผลตั้งแต่การตรวจรอบถัดไป'
+
+
 def stored_groups():
     """{(service, serial): group} as chosen on the web page."""
     db_path = cloud_job_web.DB
@@ -114,6 +169,7 @@ def edit_button(service, serial, accid, company, add1, add2, size, bucket='', ex
     data = json.dumps({'service': service, 'serial': serial, 'accid': accid, 'company': company,
                        'add_1': add1, 'add_2': add2, 'size': size, 'bucket': bucket,
                        'group': stored_groups().get((service, serial), ''),
+                       **{f'bucket_{pid}': m.get(serial, '') for pid, m in provider_buckets().items()},
                        **{k: extra.get(k, '') for k, _l, _n in EXTRA}}, ensure_ascii=False)
     return (f'<button type="button" class="btn btn-quiet btn-xs" data-cust-edit="{_h(data)}" '
             f'aria-label="แก้ไข {_h(serial)}">แก้ไข</button>')
@@ -146,6 +202,11 @@ def dialog(day, back=''):
         f'<label{" class=wide" if key in ("company", "add_1", "add_2") else ""}>{label}'
         f'<input name="{key}" maxlength="{limit}"{" required" if key == "company" else ""}></label>'
         for key, label, limit in FIELDS)
+    others = ''.join(
+        f'<label class="wide" data-for-service="{_h(p.get("service"))}">Bucket ที่ {_h(p.get("label") or p["id"])} '
+        f'<small>(ผู้ให้บริการเพิ่มเติม · เว้นว่าง = หาเองจาก Serial)</small>'
+        f'<input name="bucket_{_h(p["id"])}" maxlength="260" placeholder="เช่น ชื่อ-bucket หรือ ชื่อ-bucket/โฟลเดอร์"></label>'
+        for p in _providers(cloud_settings.load_config()))
     return f'''<dialog id="cust-dlg" aria-labelledby="cust-dlg-title">
 <form method="post" action="/customers" class="cust-form">
 <div class="dlg-head"><h2 id="cust-dlg-title" data-cust-title>เพิ่มลูกค้า</h2><p>แฟ้มหลักลูกค้า</p></div>
@@ -162,8 +223,9 @@ def dialog(day, back=''):
 <datalist id="cust-groups">{"".join(f'<option value="{_h(g)}">{_h(g)}</option>' for g in sorted(set(GROUPS) | set(stored_groups().values())))}</datalist></label>
 <label>ระยะเวลาเก็บ<input name="retention" maxlength="100" placeholder="เช่น 30 วัน"></label>
 <label>หมายเหตุ<input name="note" maxlength="500"></label>
-<label class="wide">Bucket <small>(ถ้าชื่อ bucket ไม่มี Serial เช่น cs.wak หรือ bucket/โฟลเดอร์ · เว้นว่าง = หาเอง)</small>
+<label class="wide">Bucket ที่เก็บหลัก <small>(AWS S3 / IDrive e2 · ถ้าชื่อ bucket ไม่มี Serial เช่น cs.wak หรือ bucket/โฟลเดอร์ · เว้นว่าง = หาเอง)</small>
 <input name="bucket" maxlength="260" placeholder="เว้นว่างได้"></label>
+{others}
 </div>
 <div class="dialog-actions"><button type="submit" class="btn btn-danger" name="action" value="delete" data-cust-delete
  formnovalidate hidden>ลบลูกค้า</button><span class="grow"></span>
@@ -172,35 +234,69 @@ def dialog(day, back=''):
 </form></dialog>'''
 
 
-def _set_bucket(service, serial, bucket, old=None):
+def _providers(config, service=None):
+    return [p for p in cloud_providers.providers(config) if service is None or p.get('service') == service]
+
+
+def provider_buckets():
+    """{provider id: {serial: 'bucket[/folder]'}} for the storages added on the settings page."""
+    out = {}
+    for p in _providers(cloud_settings.load_config()):
+        buckets = p.get('buckets') if isinstance(p.get('buckets'), dict) else {}
+        out[p['id']] = {k: v for k, v in buckets.items() if isinstance(v, str)}
+    return out
+
+
+def _set_bucket(service, serial, bucket, old=None, extra=None):
+    """Store a customer's buckets: `bucket` for the main storage, `extra` {provider id: bucket} for the others.
+
+    `old` is the serial being renamed (same service). A provider missing from `extra` keeps what it has.
+    """
     config = cloud_settings.load_config()
     if config is None:
         if bucket:
             raise Error('ยังไม่ได้ตั้งค่าการตรวจอัตโนมัติ จึงยังกำหนด bucket ไม่ได้ (เว้นช่อง Bucket ว่าง)')
         return
+    before = json.dumps(config, sort_keys=True)
+
+    def put(holder, value):
+        buckets = holder.get('buckets')
+        if not isinstance(buckets, dict):
+            if not value:
+                return
+            buckets = holder['buckets'] = {}
+        if old:
+            buckets.pop(old, None)
+        if value:
+            buckets[serial] = value
+        elif isinstance(buckets.get(serial), str):
+            del buckets[serial]
+
     target = (config.get('targets') or {}).get(service)
-    if target is None:
-        if bucket:
-            raise Error(f'ไม่มีการตรวจอัตโนมัติของ {cloud_job_web.SERVICES[service]} ใน auto_check.json')
-        return
-    buckets = target.get('buckets')
-    if not isinstance(buckets, dict):
-        buckets = target['buckets'] = {}
-    before = dict(buckets)
-    if old and old in buckets and isinstance(buckets[old], str):
-        del buckets[old]
-    if bucket:
-        buckets[serial] = bucket
-    elif isinstance(buckets.get(serial), str):
-        del buckets[serial]
-    if buckets != before:
+    if target is not None:
+        put(target, bucket)
+    elif bucket:
+        raise Error(f'ไม่มีการตรวจอัตโนมัติของ {cloud_job_web.SERVICES[service]} ใน auto_check.json')
+    for provider in _providers(config, service):
+        current = provider.get('buckets') if isinstance(provider.get('buckets'), dict) else {}
+        kept = current.get(old) if old else current.get(serial)
+        value = (extra or {}).get(provider['id'], kept if isinstance(kept, str) else None)
+        if value is not None:
+            put(provider, value)
+    if json.dumps(config, sort_keys=True) != before:
         cloud_settings.save_config(config)
+
+
+def _clear_buckets(service, serial):
+    _set_bucket(service, serial, '', extra={p['id']: '' for p in _providers(cloud_settings.load_config(), service)})
 
 
 def apply(data):
     """Validate and store one change. Returns the Thai message shown after the redirect."""
     one = lambda k: (data.get(k, [''])[0] or '').strip()      # noqa: E731
     action, service, serial = one('action'), one('service'), one('serial')
+    if action in ('pause', 'resume'):
+        return _set_paused(data, action == 'pause')
     if service not in cloud_job_web.SERVICES:
         raise Error('บริการไม่ถูกต้อง')
     if not SERIAL_RE.match(serial):
@@ -212,6 +308,7 @@ def apply(data):
         db.executescript(cloud_customer_import.SCHEMA)
         db.executescript(DETAILS_SCHEMA)
         db.executescript(GROUP_SCHEMA)
+        db.executescript(cloud_auto_check.PAUSE_SCHEMA)
         row = db.execute('SELECT active FROM customers WHERE service=? AND serial=?', (service, serial)).fetchone()
         if action in ('delete', 'restore'):
             if action == 'delete':
@@ -229,9 +326,9 @@ def apply(data):
                 raise Error(f'ไม่พบลูกค้า {serial}')
             if row[0]:
                 raise Error(f'ต้อง “ลบลูกค้า” {serial} ก่อน จึงจะลบถาวรได้')
-            for table in ('customers', 'customer_details', 'customer_groups'):
+            for table in ('customers', 'customer_details', 'customer_groups', 'customer_paused'):
                 db.execute(f'DELETE FROM {table} WHERE service=? AND serial=?', (service, serial))
-            _set_bucket(service, serial, '')
+            _clear_buckets(service, serial)
             return f'ลบ {serial} ถาวรแล้ว (ประวัติผลตรวจเดิมยังอยู่)'
         if action != 'save':
             raise Error('คำสั่งไม่ถูกต้อง')
@@ -257,6 +354,14 @@ def apply(data):
         bucket = one('bucket')
         if bucket and not BUCKET_RE.match(bucket):
             raise Error(f'Bucket “{bucket}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
+        extra_buckets = {}
+        for provider in _providers(cloud_settings.load_config(), service):
+            key = f'bucket_{provider["id"]}'
+            if key in data:
+                value = one(key)
+                if value and not BUCKET_RE.match(value):
+                    raise Error(f'Bucket “{value}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
+                extra_buckets[provider['id']] = value
         orig_service, orig_serial = one('orig_service'), one('orig_serial')
         editing = bool(orig_serial)
         if editing and (orig_service, orig_serial) != (service, serial):
@@ -270,9 +375,10 @@ def apply(data):
             db.execute('DELETE FROM customer_details WHERE service=? AND serial=?', (service, serial))
             db.execute('UPDATE customer_details SET service=?, serial=? WHERE service=? AND serial=?',
                        (service, serial, orig_service, orig_serial))
-            db.execute('DELETE FROM customer_groups WHERE service=? AND serial=?', (service, serial))
-            db.execute('UPDATE customer_groups SET service=?, serial=? WHERE service=? AND serial=?',
-                       (service, serial, orig_service, orig_serial))
+            for table in ('customer_groups', 'customer_paused'):
+                db.execute(f'DELETE FROM {table} WHERE service=? AND serial=?', (service, serial))
+                db.execute(f'UPDATE {table} SET service=?, serial=? WHERE service=? AND serial=?',
+                           (service, serial, orig_service, orig_serial))
         elif not editing and row and row[0]:
             raise Error(f'มีลูกค้า Serial {serial} ใน{cloud_job_web.SERVICES[service]}อยู่แล้ว — กด “แก้ไข” ที่แถวนั้นแทน')
         db.execute('''INSERT INTO customers VALUES (?,?,?,?,?,?,?,1,?)
@@ -289,8 +395,8 @@ def apply(data):
             db.execute('INSERT INTO customer_groups VALUES (?,?,?)', (service, serial, group))
         old = orig_serial if editing and orig_service == service and orig_serial != serial else None
         if editing and orig_service != service:
-            _set_bucket(orig_service, orig_serial, '')
-        _set_bucket(service, serial, bucket, old)
+            _clear_buckets(orig_service, orig_serial)
+        _set_bucket(service, serial, bucket, old, extra_buckets)
     return f'{"บันทึกการแก้ไข" if editing else "เพิ่ม"} {serial} {values["company"]} แล้ว'
 
 
