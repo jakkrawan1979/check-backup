@@ -778,6 +778,29 @@ _JS = r'''
     });
   })();
 
+  /* "Open that customer" link from the already-exists page: show the row and its edit dialog */
+  (() => {
+    const params = new URLSearchParams(location.search), id = params.get('edit');
+    if (!id) return;
+    params.delete('edit');
+    history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
+    const tick = $('#customer-tables input[name=pick][value="' + CSS.escape(id) + '"]');
+    const bar = $('[data-filter-for="customer-tables"]');
+    if (!tick || !bar) return;
+    const input = $('input[type=search]', bar);
+    ['[data-group-filter]', '[data-storage-filter]'].forEach(s => { const el = $(s, bar); if (el) el.value = ''; });
+    const all = $('[data-mode=all]', bar);
+    if (all) all.click();
+    input.value = id.split('|')[1];
+    input.dispatchEvent(new Event('input'));
+    const row = tick.closest('tr');
+    window.addEventListener('load', () => {
+      row.scrollIntoView({ block: 'center' });
+      const button = $('[data-cust-edit]', row);
+      if (button) button.click();
+    });
+  })();
+
   /* Toast after a successful save */
   const params = new URLSearchParams(location.search);
   if (params.get('saved') === '1') {

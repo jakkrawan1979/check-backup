@@ -668,9 +668,11 @@ def apply(data):
                            (service, serial, orig_service, orig_serial))
         elif not editing and row and row[0]:
             found = stored_groups().get((service, serial))
-            where = f'อยู่ในกลุ่ม {found} ' if found else ''
-            raise Error(f'มีลูกค้า Serial {serial} ใน{cloud_job_web.SERVICES[service]}อยู่แล้ว {where}— ค้นหา Serial '
-                        'แล้วเลือก “ทุกกลุ่ม” จากนั้นกด “แก้ไข” ที่แถวนั้นแทน')
+            where = f'อยู่ในกลุ่ม {found}' if found else 'ยังไม่มีกลุ่ม'
+            duplicate = Error(f'มีลูกค้า Serial {serial} ใน {cloud_job_web.SERVICES[service]} อยู่แล้ว ({where}) '
+                              '— กดปุ่มด้านล่างเพื่อแก้ไขรายนั้น')
+            duplicate.existing = (service, serial)
+            raise duplicate
         db.execute('''INSERT INTO customers VALUES (?,?,?,?,?,?,?,1,?)
             ON CONFLICT(service,serial) DO UPDATE SET accid=excluded.accid, company=excluded.company,
             add_1=excluded.add_1, add_2=excluded.add_2, size=excluded.size, active=1, imported_at=excluded.imported_at''',
@@ -717,7 +719,15 @@ def handle_post(handler, send_error_page):
             return
         text = apply(data)
     except Error as exc:
-        send_error_page(handler, 400, 'แก้ไขแฟ้มหลักลูกค้าไม่สำเร็จ', str(exc))
+        title = 'แก้ไขแฟ้มหลักลูกค้าไม่สำเร็จ'
+        existing = getattr(exc, 'existing', None)
+        if not existing:
+            send_error_page(handler, 400, title, str(exc))
+            return
+        day = (data.get('date', [''])[0] or '').strip()
+        query = {'date': day} if re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) else {}
+        query['edit'] = '|'.join(existing)
+        send_error_page(handler, 400, title, str(exc), (f'/?{urlencode(query)}#customers', f'เปิดแก้ไข {existing[1]}'))
         return
     except (sqlite3.Error, OSError):
         send_error_page(handler, 500, 'แก้ไขแฟ้มหลักลูกค้าไม่สำเร็จ',

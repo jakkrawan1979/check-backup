@@ -400,10 +400,11 @@ def render(day, query='', nonce='', notice=None):
     return page(f'ผลตรวจ Cloud {thai_date(day)}', body, nonce, day).encode('utf-8')
 
 
-def error_page(status, title, message):
+def error_page(status, title, message, link=None):
+    extra = f'<a class="btn btn-teal" href="{esc(link[0])}">{esc(link[1])}</a> ' if link else ''
     body = f'''<main id="content"><div class="wrap"><section class="panel attention">
 <h2>{esc(title)}</h2><p class="lead">{esc(message)}</p>
-<p style="margin-top:14px"><a class="btn btn-teal" href="/">กลับไปหน้าผลตรวจ</a></p></section></div></main>'''
+<p style="margin-top:14px">{extra}<a class="btn {"btn-quiet" if link else "btn-teal"}" href="/">กลับไปหน้าผลตรวจ</a></p></section></div></main>'''
     return status, page(esc(title), body).encode('utf-8')
 
 
@@ -429,8 +430,8 @@ def send_page(handler, status, data, content_type='text/html; charset=utf-8', no
         handler.wfile.write(data)
 
 
-def send_error_page(handler, status, title, message):
-    send_page(handler, *error_page(status, title, message))
+def send_error_page(handler, status, title, message, link=None):
+    send_page(handler, *error_page(status, title, message, link))
 
 
 def parse_day(raw):

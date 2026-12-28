@@ -356,7 +356,7 @@ class CustomerWebTest(unittest.TestCase):
     def test_restore_several_deleted_customers(self):
         ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
         ccw.apply(form(action='save', service='cloud-backup', serial='STAYS-1', company='Stays', group='CS-M'))
-        with self.assertRaisesRegex(cloud_settings.SettingsError, 'กลุ่ม CS-M.*ทุกกลุ่ม'):     # says where it is
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'กลุ่ม CS-M'):     # says where it is
             ccw.apply(form(action='save', service='cloud-backup', serial='STAYS-1', company='Again'))
         both = ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1']
         ccw.apply({'action': ['bulk-delete'], 'pick': both})
@@ -371,6 +371,23 @@ class CustomerWebTest(unittest.TestCase):
         self.assertIn('2 ราย', ccw.apply({'action': ['bulk-restore'], 'gone': both}))
         active = {(r[0], r[1]) for r in cloud_job_web.customers()}
         self.assertTrue({tuple(p.split('|')) for p in both} <= active)
+
+    def test_already_exists_page_opens_that_customer(self):
+        sent = {}
+        data = form(action='save', service='cloud-server', serial='WA-TA-00', company='Again', date='2026-12-10')
+
+        def error_page(handler, status, title, message, link=None):
+            sent.update(status=status, message=message, link=link)
+
+        with mock.patch.object(ccw.cloud_settings_web, 'read_form', return_value=data):
+            ccw.handle_post(None, error_page)
+        self.assertEqual(sent['status'], 400)
+        self.assertIn('ยังไม่มีกลุ่ม', sent['message'])
+        href, label = sent['link']
+        self.assertEqual(href, '/?date=2026-12-10&edit=cloud-server%7CWA-TA-00#customers')
+        self.assertIn('WA-TA-00', label)
+        body = cloud_check_web.error_page(400, 't', 'm', sent['link'])[1].decode()
+        self.assertIn('href="/?date=2026-12-10&amp;edit=cloud-server%7CWA-TA-00#customers"', body)
 
     def test_group_filter_on_the_page(self):
         page = cloud_check_web.render(date(2026, 12, 10))
