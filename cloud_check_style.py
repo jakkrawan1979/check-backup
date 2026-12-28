@@ -351,6 +351,7 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
 .cust-bulk .bulk-edit{flex-basis:100%;display:flex;gap:10px 18px;align-items:center;flex-wrap:wrap}
 .cust-bulk .bulk-field{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cust-bulk .bulk-field select,.cust-bulk .bulk-field input{width:auto;max-width:220px}
+.cust-bulk .bulk-field input[name=year_from]{width:6em}
 .cust-bulk .pick-all{display:flex;gap:8px;align-items:center;font-weight:600}
 input[type=checkbox][data-pick-all],td.pick input{width:18px;height:18px;min-height:0;padding:0}
 .toolbar select.group-filter{width:auto;min-width:150px}

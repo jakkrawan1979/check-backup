@@ -233,6 +233,11 @@ _JS = r'''
         : 'ล้าง' + what + 'ของ ' + n + ' ราย?';
       if (act === 'bulk-group') ask = change('กลุ่ม', form.elements.bulk_group.value.trim());
       if (act === 'bulk-retention') ask = change('ระยะเวลาเก็บ', form.elements.bulk_retention.value.trim());
+      if (act === 'bulk-year') {
+        const year = form.elements.year_to;
+        ask = 'เปลี่ยนปี ' + form.elements.year_from.value + ' ในโฟลเดอร์ Bucket ของ ' + n + ' ราย เป็น ' +
+          year.options[year.selectedIndex].text + '?';
+      }
       if (act === 'bulk-delete') ask = 'ลบลูกค้า ' + n + ' ราย? (กู้คืนได้จาก “ลูกค้าที่ลบแล้ว”)';
       if (!n) { window.alert('ยังไม่ได้เลือกลูกค้า'); e.preventDefault(); }
       else if (act === 'storage' && !to.value) { window.alert('ยังไม่ได้เลือกที่เก็บใหม่'); e.preventDefault(); }
