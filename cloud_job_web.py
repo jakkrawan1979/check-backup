@@ -119,8 +119,8 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
             state = 'paused' if stop else statuses.get((service, serial), 'none')
             chosen = storage.get((service, serial), '')
             where = f'<br><small class="count">ที่เก็บ: {h(chosen)}</small>' if chosen else ''
-            where += ''.join(f'<br><small class="count">Bucket {"" if name.startswith("ที่") else "ที่ "}{h(name)}: '
-                             f'{h(value) or "—"}</small>' for name, value in buckets.get((service, serial), []))
+            where += ''.join(f'<br><small class="count">{"Bucket" if chosen else "Bucket ที่ " + h(name)}: {h(value)}</small>'
+                             for name, value in buckets.get((service, serial), []) if not chosen or name == chosen)
             why = f'<br><small class="count">{h(stop[0])}</small>' if stop and stop[0] else ''
             tick = (f'<td class="pick no-print"><input type="checkbox" name="pick" form="cust-bulk" '
                     f'value="{h(service)}|{h(serial)}" aria-label="เลือก {h(serial)}"></td>') if bulk else ''

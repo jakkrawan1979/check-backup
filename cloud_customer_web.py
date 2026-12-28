@@ -57,31 +57,17 @@ def mappings():
     return out
 
 
-def bucket_notes(customers):
-    """{(service, serial): [(box name, 'bucket[/folder]' or '')]} shown under each customer in the list.
-
-    Every customer gets the main storage and each enabled added provider, filled in or not; the other main
-    storage appears only once a bucket was typed for it.
-    """
-    config = cloud_settings.load_config() or {}
-    targets = config.get('targets') or {}
-    main = mappings()
-    extras = _extra_storages(config)
+def bucket_notes():
+    """{(service, serial): [(storage name, 'bucket[/folder]')]} of every bucket name typed for a customer."""
     out = {}
-    for service, serial in customers:
-        if service not in targets:
-            continue
-        lines = [(f'ที่เก็บหลัก ({MAIN_STORAGE.get(service, service)})', main.get(service, {}).get(serial, ''))]
-        for (svc, _sid), s in extras.items():
-            if svc != service:
-                continue
-            held = s['holder'].get(s['field'])
-            value = held.get(serial) if isinstance(held, dict) else None
-            value = value if isinstance(value, str) else ''
-            added = not s['borrowed'] or s.get('provider') is not None
-            if value or (added and s['on']):
-                lines.append((s['name'], value))
-        out[(service, serial)] = lines
+    for service, buckets in mappings().items():
+        for serial, value in buckets.items():
+            out.setdefault((service, serial), []).append((MAIN_STORAGE.get(service, service), value))
+    for (service, _sid), s in _extra_storages(cloud_settings.load_config()).items():
+        held = s['holder'].get(s['field'])
+        for serial, value in (held if isinstance(held, dict) else {}).items():
+            if isinstance(value, str):
+                out.setdefault((service, serial), []).append((s['name'], value))
     return out
 
 
