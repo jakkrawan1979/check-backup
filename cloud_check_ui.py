@@ -235,6 +235,17 @@ _JS = r'''
     const count = $('[data-count]', bar);
     const group = $('[data-group-filter]', bar);
     let mode = 'all';
+    const press = c => pills.forEach(x => x.setAttribute('aria-pressed', String(x === c)));
+    /* saving a customer reloads the page: keep the chosen group, status and search for this tab */
+    const keep = bar.dataset.filterFor === 'customer-tables' ? 'cust-filter' : '';
+    if (keep) {
+      let old = {};
+      try { old = JSON.parse(sessionStorage.getItem(keep)) || {}; } catch (e) {}
+      if (input && old.q) input.value = old.q;
+      if (group && Array.from(group.options).some(o => o.value === old.group)) group.value = old.group;
+      const pill = pills.find(c => c.dataset.mode === old.mode);
+      if (pill) { mode = old.mode; press(pill); }
+    }
     const apply = () => {
       const q = (input ? input.value : '').trim().toLocaleLowerCase('th');
       let shown = 0;
@@ -254,10 +265,15 @@ _JS = r'''
       });
       if (count) count.textContent = 'แสดง ' + shown + ' รายการ';
       scope.dispatchEvent(new Event('filtered'));
+      if (keep) {
+        try {
+          sessionStorage.setItem(keep, JSON.stringify({ q: input ? input.value : '', mode, group: group ? group.value : '' }));
+        } catch (e) {}
+      }
     };
     pills.forEach(c => c.addEventListener('click', () => {
       mode = c.dataset.mode;
-      pills.forEach(x => x.setAttribute('aria-pressed', String(x === c)));
+      press(c);
       apply();
     }));
     if (input) input.addEventListener('input', apply);
