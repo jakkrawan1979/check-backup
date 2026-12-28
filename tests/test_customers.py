@@ -324,6 +324,35 @@ class CustomerWebTest(unittest.TestCase):
         self.assertIn('>Bucket ที่ AWS S3: old-aws<', shown)
         self.assertIn('>Bucket ที่ Huawei OBS: wa-ta-00/2026<', shown)
 
+    def test_change_the_year_folder_of_several(self):
+        config = cloud_settings.load_config()
+        config['targets']['cloud-server'] = dict(config['targets'].get('cloud-server') or {}, endpoint='https://s3.example.com')
+        config['providers'] = [{'id': 'obs-1', 'label': 'Huawei OBS', 'service': 'cloud-server', 'enabled': True}]
+        cloud_settings.save_config(config)
+        ccw.apply(form(action='save', service='cloud-server', serial='WA-TA-00', company='Old Name',
+                       bucket='bk-2026/2026', **{'bucket_obs-1': 'pks-color' + chr(92) + '2026'},
+                       orig_service='cloud-server', orig_serial='WA-TA-00'))
+        stored = cloud_settings.load_config()
+        self.assertEqual(stored['providers'][0]['buckets'], {'WA-TA-00': 'pks-color/2026'})     # backslash read as /
+        pick = ['cloud-server|WA-TA-00']
+
+        def change(old, new):
+            return ccw.apply({'action': ['bulk-year'], 'pick': pick, 'year_from': [old], 'year_to': [new]})
+
+        self.assertIn('2 ช่อง', change('2026', '2027'))
+        stored = cloud_settings.load_config()
+        self.assertEqual(stored['providers'][0]['buckets'], {'WA-TA-00': 'pks-color/2027'})
+        self.assertEqual(stored['targets']['cloud-server']['buckets'], {'WA-TA-00': 'bk-2026/2027'})  # name kept
+        self.assertIn('ตามปีอัตโนมัติ', change('2027', '{year}'))
+        self.assertEqual(cloud_settings.load_config()['providers'][0]['buckets'], {'WA-TA-00': 'pks-color/{year}'})
+        for old, new, message in (('2026', '2027', 'ไม่พบ'), ('26', '2027', '4 หลัก'), ('2026', 'x', 'ปีใหม่')):
+            with self.assertRaisesRegex(cloud_settings.SettingsError, message):
+                change(old, new)
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        self.assertIn('value="bulk-year"', page)
+        self.assertIn('Bucket ที่ Huawei OBS: pks-color/{year}', page)
+
     def test_group_filter_on_the_page(self):
         page = cloud_check_web.render(date(2026, 12, 10))
         page = page.decode() if isinstance(page, bytes) else page

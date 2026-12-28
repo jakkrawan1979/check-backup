@@ -470,6 +470,16 @@ class AutoCheckTest(unittest.TestCase):
                 self.assertEqual(stored[row['serial']], 'IDrive e2', row)
         self.assertIn(None, stored.values())        # a customer with no bucket anywhere has no place
 
+    def test_year_in_a_bucket_name_follows_the_calendar(self):
+        mapping = {'1': 'pks-color/{year}', '2': 'plain/2026', '3': ['a/{year}/db', 'b']}
+        mid = cac.expand_years(mapping, datetime(2026, 6, 1, tzinfo=timezone.utc))
+        self.assertEqual(mid, {'1': ['pks-color/2026'], '2': 'plain/2026', '3': ['a/2026/db', 'b']})
+        # just after new year in Thailand the files of the last 24 hours may be in either year's folder
+        turn = cac.expand_years(mapping, datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc))
+        self.assertEqual(turn['1'], ['pks-color/2026', 'pks-color/2027'])
+        where, _ = cac.locate(None, [], [('1', '')], turn)
+        self.assertEqual(where['1'], [('pks-color', '2026'), ('pks-color', '2027')])
+
     def test_probe_one_storage(self):
         def probe(storage='main', bucket='', serial='12-3456'):
             return cac.probe_storage(self.config, 'cloud-backup', storage, serial, bucket, self.env, None, NOW)

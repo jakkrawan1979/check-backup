@@ -101,6 +101,7 @@ def paused():
 def bulk_bar(day):
     """Act on the ticked customers together. The row checkboxes belong to this form through form="cust-bulk"."""
     choices = ''.join(f'<option value="{_h(k)}">{_h(v)}</option>' for k, v in bulk_choices().items())
+    this_year = datetime.now(BKK).year
     return (f'<form method="post" action="/customers" id="cust-bulk" class="cust-bulk no-print">'
             f'<input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
             f'<input type="hidden" name="date" value="{_h(day)}">'
@@ -117,6 +118,11 @@ def bulk_bar(day):
             f'<button class="btn btn-teal btn-sm" name="action" value="storage">เปลี่ยนที่เก็บ</button></span>'
             f'<span class="bulk-field"><input name="bulk_retention" maxlength="100" autocomplete="off" placeholder="ระยะเวลาเก็บ เช่น 30 วัน" aria-label="ระยะเวลาเก็บใหม่">'
             f'<button class="btn btn-quiet btn-sm" name="action" value="bulk-retention">เปลี่ยนระยะเวลาเก็บ</button></span>'
+            f'<span class="bulk-field">ปีในโฟลเดอร์ Bucket '
+            f'<input name="year_from" maxlength="4" inputmode="numeric" value="{this_year}" aria-label="ปีเดิม"> เป็น '
+            f'<select name="year_to" aria-label="ปีใหม่"><option value="{{year}}">ตามปีอัตโนมัติ (แนะนำ)</option>'
+            f'<option value="{this_year + 1}">{this_year + 1}</option></select>'
+            f'<button class="btn btn-quiet btn-sm" name="action" value="bulk-year">เปลี่ยนปี</button></span>'
             f'<button class="btn btn-danger btn-sm" name="action" value="bulk-delete">ลบที่เลือก</button></div></form>')
 
 
@@ -224,6 +230,50 @@ def _bulk_edit(data, action):
         return f'ลบ {len(picks)} รายแล้ว — กู้คืนได้จาก “ลูกค้าที่ลบแล้ว”'
     what = 'กลุ่ม' if action == 'bulk-group' else 'ระยะเวลาเก็บ'
     return f'{"เปลี่ยน" if value else "ล้าง"}{what} {len(picks)} ราย' + (f' เป็น {value}' if value else '') + ' แล้ว'
+
+
+def _bulk_year(data):
+    """Change the year in the folder part of the ticked customers' bucket names (the bucket itself is kept)."""
+    picks = _picks(data)
+    old = (data.get('year_from', [''])[0] or '').strip()
+    new = (data.get('year_to', [''])[0] or '').strip()
+    if not re.fullmatch(r'\d{4}', old):
+        raise Error('ปีเดิมต้องเป็นตัวเลข 4 หลัก เช่น 2026')
+    if new != cloud_auto_check.YEAR and not re.fullmatch(r'\d{4}', new):
+        raise Error('ปีใหม่ต้องเป็นตัวเลข 4 หลัก หรือเลือก “ตามปีอัตโนมัติ”')
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        raise Error('ไม่พบฐานข้อมูล jobs.sqlite3')
+    with closing(sqlite3.connect(db_path)) as db:
+        _require_customers(db, picks)
+    config = cloud_settings.load_config()
+    if config is None:
+        raise Error('ยังไม่ได้ตั้งค่าการตรวจอัตโนมัติ')
+    boxes = [(service, (config.get('targets') or {}).get(service), 'buckets') for service in MAIN_STORAGE]
+    boxes += [(service, s['holder'], s['field']) for (service, _sid), s in _extra_storages(config).items()]
+    year = re.compile(rf'(?<!\d){old}(?!\d)')
+
+    def swap(value):
+        bucket, sep, folder = str(value).partition('/')
+        return bucket + sep + year.sub(new, folder)
+
+    changed, customers = 0, set()
+    for service, serial in picks:
+        for owner, holder, field in boxes:
+            values = (holder or {}).get(field) if owner == service else None
+            if not isinstance(values, dict) or serial not in values:
+                continue
+            value = values[serial]
+            swapped = [swap(v) for v in value] if isinstance(value, list) else swap(value)
+            if swapped != value:
+                values[serial] = swapped
+                changed += 1
+                customers.add((service, serial))
+    if not changed:
+        raise Error(f'ไม่พบโฟลเดอร์ปี {old} ในชื่อ Bucket ของรายที่เลือก')
+    cloud_settings.save_config(config)
+    to = 'ตามปีอัตโนมัติ ({year})' if new == cloud_auto_check.YEAR else new
+    return f'เปลี่ยนปี {old} เป็น {to} แล้ว {changed} ช่อง ({len(customers)} ราย)'
 
 
 def _set_paused(data, pause):
@@ -405,9 +455,7 @@ def test_bucket(data, opener=None):
         key = target.get('provider_id') or 'main'
         if (storage and key != storage) or (not storage and target.get('only_chosen')):
             continue
-        bucket = one('bucket' if key == 'main' else f'bucket_{key}')
-        if bucket and not BUCKET_RE.match(bucket):
-            raise Error(f'Bucket “{bucket}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
+        bucket = clean_bucket(one('bucket' if key == 'main' else f'bucket_{key}'))
         ok, text = cloud_auto_check.probe_storage(config, service, key, serial, bucket, environ, opener,
                                                   max_age_hours=float(config.get('max_age_hours', 26)))
         name = MAIN_STORAGE[service] if key == 'main' else target.get('storage_label') or key
@@ -415,6 +463,14 @@ def test_bucket(data, opener=None):
     if not results:
         return False, '✗ ที่เก็บนี้ยังไม่ได้ตั้งค่า หรือปิดใช้อยู่'
     return any(ok for ok, _ in results), '\n'.join(text for _, text in results)
+
+
+def clean_bucket(value):
+    """A typed 'bucket[/folder]' as it is stored: "\\" is read as "/"; {year} stands for the current year."""
+    value = value.replace('\\', '/').rstrip('/')
+    if value and not BUCKET_RE.match(value.replace(cloud_auto_check.YEAR, '2000')):
+        raise Error(f'Bucket “{value}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้ ใช้ {{year}} แทนปีได้)')
+    return value
 
 
 def _providers(config, service=None):
@@ -495,6 +551,8 @@ def apply(data):
         return _set_paused(data, action == 'pause')
     if action == 'storage':
         return _set_storage(data)
+    if action == 'bulk-year':
+        return _bulk_year(data)
     if action in ('bulk-group', 'bulk-retention', 'bulk-delete'):
         return _bulk_edit(data, action)
     if service not in cloud_job_web.SERVICES:
@@ -552,17 +610,12 @@ def apply(data):
         if group and not GROUP_RE.match(group):
             raise Error(f'กลุ่ม “{group}” ไม่ถูกต้อง ใช้ตัวอักษร ตัวเลข . _ - และเว้นวรรค ไม่เกิน 20 ตัว')
         group = next((g for g in GROUPS if g.lower() == group.lower()), group)
-        bucket = one('bucket')
-        if bucket and not BUCKET_RE.match(bucket):
-            raise Error(f'Bucket “{bucket}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
+        bucket = clean_bucket(one('bucket'))
         extra_buckets = {}
         for _svc, pid in _extra_storages(cloud_settings.load_config(), service):
             key = f'bucket_{pid}'
             if key in data:
-                value = one(key)
-                if value and not BUCKET_RE.match(value):
-                    raise Error(f'Bucket “{value}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
-                extra_buckets[pid] = value
+                extra_buckets[pid] = clean_bucket(one(key))
         storage = one('storage')
         if storage and storage not in {'main', *(sid for _s, sid in _extra_storages(cloud_settings.load_config(), service))}:
             raise Error('ไม่พบผู้ให้บริการที่เลือก')

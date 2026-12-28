@@ -391,7 +391,7 @@ def probe_storage(config, service, storage, serial, bucket, environ, opener=None
         if bucket and bucket.partition('/')[0] not in buckets:
             return False, (f'เชื่อมต่อได้ แต่ไม่เห็น bucket “{bucket.partition("/")[0]}” '
                            f'(เห็น {len(buckets)} bucket: {", ".join(buckets[:10])}{" …" if len(buckets) > 10 else ""})')
-        where, _ = locate(client, buckets, [(serial, '')], {serial: bucket} if bucket else {})
+        where, _ = locate(client, buckets, [(serial, '')], expand_years({serial: bucket} if bucket else {}, now))
         spots = where[serial]
         if not spots:
             return False, (f'เชื่อมต่อได้ แต่ไม่พบ bucket หรือโฟลเดอร์ที่มี {serial} '
@@ -426,6 +426,23 @@ def master_list(db_path, service):
             raise CheckError('ยังไม่ได้นำเข้าแฟ้มหลักลูกค้า')
         return db.execute('SELECT serial, company FROM customers WHERE service=? AND active=1 ORDER BY serial',
                           (service,)).fetchall()
+
+
+YEAR = '{year}'            # in a typed bucket name: the current year, so nobody has to change it every January
+
+
+def expand_years(mapping, now):
+    """`mapping` with {year} filled in. Just after new year both years are searched: files of the last
+    ARRIVAL_WINDOW may still be in the old year's folder."""
+    years = sorted({(now - ARRIVAL_WINDOW).astimezone(BKK).year, now.astimezone(BKK).year})
+    out = {}
+    for serial, value in mapping.items():
+        items = [value] if isinstance(value, str) else value
+        if not isinstance(items, list) or not any(YEAR in str(i) for i in items):
+            out[serial] = value
+            continue
+        out[serial] = list(dict.fromkeys(str(i).replace(YEAR, str(y)) for i in items for y in years))
+    return out
 
 
 def locate(client, buckets, customers, mapping, unreadable=None):
@@ -566,7 +583,7 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
         usable.add(key)
         shown = (lambda b: f'{label}:{b}') if extra else (lambda b: b)
         refused = []
-        where, free = locate(client, buckets, customers, target.get('buckets') or {}, refused)
+        where, free = locate(client, buckets, customers, expand_years(target.get('buckets') or {}, now), refused)
         notes += [f'เปิดดูไม่ได้: {shown(b)} ({why})' for b, why in refused]
         unreadable += [shown(b) for b, _ in refused]
         for serial, at in where.items():
@@ -833,7 +850,7 @@ def show_files(config, db_path, serial, environ=os.environ, opener=None, out=sys
         print(f'{service} · {target.get("storage_label") or service}: {serial} {customers[0][1]}', file=out)
         try:
             folder = check_folder(service, target)
-            where, _ = locate(client, client.list_buckets(), customers, target.get('buckets') or {})
+            where, _ = locate(client, client.list_buckets(), customers, expand_years(target.get('buckets') or {}, now))
         except CheckError as exc:
             print(f'  ตรวจไม่ได้: {exc}', file=out)
             continue
