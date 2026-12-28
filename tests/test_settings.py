@@ -25,6 +25,7 @@ import cloud_alerts  # noqa: E402
 import cloud_auto_check  # noqa: E402
 import cloud_check_web  # noqa: E402
 import cloud_job_web  # noqa: E402
+import cloud_notify  # noqa: E402
 import cloud_settings  # noqa: E402
 
 BKK = timezone(timedelta(hours=7))
@@ -217,6 +218,43 @@ class SettingsWebTest(unittest.TestCase):
         # the clear box removes the hook
         self.request('/settings', self.form(discord_url='', discord_clear='1'), origin=self.base)
         self.assertEqual(cloud_settings.read_env()['DISCORD_WEBHOOK_URL'], '')
+
+    def test_try_a_channel_before_saving(self):
+        before = (cloud_settings.CONFIG.read_text(), cloud_settings.ENV_FILE.read_text())
+
+        def attempt(channel, **change):
+            status, _, body = self.request('/settings', self.form(action='testchannel', channel=channel, **change))
+            self.assertEqual(status, 200)
+            return json.loads(body)
+
+        with mock.patch.object(cloud_notify, 'send_discord') as discord, \
+                mock.patch.object(cloud_notify, 'send_email') as email:
+            result = attempt('discord', smtp_host='not a host')          # e-mail mistakes do not matter here
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(discord.call_args[0][0], HOOK)
+            self.assertFalse(email.called)
+            result = attempt('email', discord_url='')
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(email.call_args[0][0]['to'], ['ops@example.com'])
+            self.assertEqual(email.call_args[0][3]['SMTP_PASSWORD'], 'pw secret')
+            self.assertEqual(discord.call_count, 1)
+            for channel, change in (('discord', {'discord_url': ''}), ('email', {'smtp_host': ''}), ('sms', {})):
+                self.assertFalse(attempt(channel, **change)['ok'], (channel, change))
+            email.side_effect = OSError('connection refused')
+            result = attempt('email')
+            self.assertFalse(result['ok'])
+            self.assertIn('connection refused', result['text'])
+            self.assertNotIn('pw secret', result['text'])
+        self.assertEqual((cloud_settings.CONFIG.read_text(), cloud_settings.ENV_FILE.read_text()), before)
+        # a saved password is not tried against another server
+        self.request('/settings', self.form())
+        with mock.patch.object(cloud_notify, 'send_email') as email:
+            result = attempt('email', smtp_password='', smtp_host='other.example.net')
+        self.assertFalse(result['ok'])
+        self.assertFalse(email.called)
+        page = self.request('/')[2]
+        self.assertIn('data-notify-test="discord"', page)
+        self.assertIn('data-notify-test="email"', page)
 
     def test_saved_smtp_password_is_not_sent_to_a_new_server(self):
         self.assertEqual(self.request('/settings', self.form())[0], 303)
