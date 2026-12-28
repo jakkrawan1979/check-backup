@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Restore deleted customers**: a visible button lists them and restores several at once. A search that shows nothing
+  says whether a filter is hiding the customer or it was deleted.
 - **Year folders**: a typed bucket may contain `{year}` (e.g. `pks-color/{year}`), which follows the calendar; just
   after new year both folders are searched. The bulk bar changes the year folder of many customers at once.
   A backslash typed as folder separator is read as `/`.
