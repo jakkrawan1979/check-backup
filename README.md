@@ -4,6 +4,8 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Change the storage of several customers**: tick them, pick a storage in the bar above the list, press
+  เปลี่ยนที่เก็บ. Bucket names typed per customer are kept; paused customers stay paused.
 - **Cards follow the chosen storage**: a customer who did not pass is grouped under the storage chosen for them;
   "รอตรวจใหม่ N" counts those the last check had not looked for there.
 - **Cards grouped by storage**: each service card shows one strip per storage (AWS S3, IDrive e2, Huawei OBS …) with its

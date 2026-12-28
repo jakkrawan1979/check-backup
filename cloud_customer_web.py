@@ -85,7 +85,8 @@ def paused():
 
 
 def bulk_bar(day):
-    """Pause / resume the ticked customers. The row checkboxes belong to this form through form="cust-bulk"."""
+    """Pause / resume / move the ticked customers. The row checkboxes belong to this form through form="cust-bulk"."""
+    choices = ''.join(f'<option value="{_h(k)}">{_h(v)}</option>' for k, v in bulk_choices().items())
     return (f'<form method="post" action="/customers" id="cust-bulk" class="cust-bulk no-print">'
             f'<input type="hidden" name="token" value="{cloud_job_web.TOKEN}">'
             f'<input type="hidden" name="date" value="{_h(day)}">'
@@ -93,10 +94,29 @@ def bulk_bar(day):
             f'<span class="count" data-pick-count>เลือก 0 ราย</span>'
             f'<input name="reason" maxlength="200" placeholder="เหตุผล เช่น ย้ายระบบ (ไม่ใส่ก็ได้)" aria-label="เหตุผลที่หยุดตรวจ">'
             f'<button class="btn btn-danger btn-sm" name="action" value="pause">หยุดตรวจ</button>'
-            f'<button class="btn btn-quiet btn-sm" name="action" value="resume">ตรวจต่อ</button></form>')
+            f'<button class="btn btn-quiet btn-sm" name="action" value="resume">ตรวจต่อ</button>'
+            f'<span class="bulk-storage"><select name="bulk_storage" aria-label="ที่เก็บใหม่">'
+            f'<option value="">เปลี่ยนที่เก็บเป็น…</option>{choices}</select>'
+            f'<button class="btn btn-teal btn-sm" name="action" value="storage">เปลี่ยนที่เก็บ</button></span></form>')
 
 
-def _set_paused(data, pause):
+# one choice per storage in the list's toolbar; a main storage has a different id for each customer group
+MAIN_KEYS = {'aws': 'cloud-server', 'idrive': 'cloud-backup'}
+
+
+def bulk_choices():
+    """{key: name} of the storages the ticked customers can be moved to."""
+    config = cloud_settings.load_config() or {}
+    targets = config.get('targets') or {}
+    out = {'auto': 'ตรวจทุกที่ (หาเองจาก Serial)'}
+    for key, service in MAIN_KEYS.items():
+        if targets.get(service) and not targets[service].get('disabled'):
+            out[key] = MAIN_STORAGE[service]
+    out.update({p['id']: p.get('label') or p['id'] for p in _providers(config) if p.get('enabled')})
+    return out
+
+
+def _picks(data):
     picks = []
     for value in data.get('pick', []):
         service, sep, serial = value.partition('|')
@@ -105,6 +125,53 @@ def _set_paused(data, pause):
         picks.append((service, serial))
     if not picks:
         raise Error('ยังไม่ได้เลือกลูกค้า — ติ๊กช่องหน้ารายชื่อ หรือกด “เลือกทั้งหมด”')
+    return picks
+
+
+def _require_customers(db, picks):
+    for service, serial in picks:
+        if not db.execute('SELECT 1 FROM customers WHERE service=? AND serial=? AND active=1',
+                          (service, serial)).fetchone():
+            raise Error(f'ไม่พบลูกค้า {serial}')
+
+
+def _set_storage(data):
+    picks = _picks(data)
+    key = (data.get('bulk_storage', [''])[0] or '').strip()
+    if not key:
+        raise Error('ยังไม่ได้เลือกที่เก็บใหม่')
+    choices = bulk_choices()
+    extra = _extra_storages(cloud_settings.load_config())
+
+    def storage_id(service):
+        if key in MAIN_KEYS:
+            return 'main' if MAIN_KEYS[key] == service else cloud_auto_check.BORROWED[MAIN_KEYS[key]][0]
+        return '' if key == 'auto' else key
+
+    ids = {}
+    for service in {s for s, _ in picks}:
+        sid = storage_id(service)
+        if key not in choices or (sid not in ('', 'main') and (service, sid) not in extra):
+            raise Error(f'ที่เก็บที่เลือกใช้ไม่ได้กับลูกค้า {cloud_job_web.SERVICES[service]}')
+        ids[service] = sid
+    db_path = cloud_job_web.DB
+    if not db_path.exists():
+        raise Error('ไม่พบฐานข้อมูล jobs.sqlite3')
+    with closing(sqlite3.connect(db_path)) as db, db:          # all of them or none
+        db.executescript(cloud_customer_import.SCHEMA)
+        db.executescript(cloud_auto_check.STORAGE_SCHEMA)
+        _require_customers(db, picks)
+        for service, serial in picks:
+            db.execute('DELETE FROM customer_storage WHERE service=? AND serial=?', (service, serial))
+            if ids[service]:
+                db.execute('INSERT INTO customer_storage VALUES (?,?,?)', (service, serial, ids[service]))
+    stopped = sum(pick in paused() for pick in picks)
+    return (f'เปลี่ยนที่เก็บ {len(picks)} ราย เป็น {choices[key]} แล้ว — มีผลตั้งแต่การตรวจรอบถัดไป'
+            + (f' · ยังหยุดตรวจอยู่ {stopped} ราย กด “ตรวจต่อ” ถ้าต้องการให้ตรวจ' if stopped else ''))
+
+
+def _set_paused(data, pause):
+    picks = _picks(data)
     reason = re.sub(r'\s+', ' ', (data.get('reason', [''])[0] or '').strip())
     if len(reason) > 200:
         raise Error('เหตุผลยาวเกิน 200 ตัวอักษร')
@@ -114,10 +181,8 @@ def _set_paused(data, pause):
     with closing(sqlite3.connect(db_path)) as db, db:          # all of them or none
         db.executescript(cloud_customer_import.SCHEMA)
         db.executescript(cloud_auto_check.PAUSE_SCHEMA)
+        _require_customers(db, picks)
         for service, serial in picks:
-            if not db.execute('SELECT 1 FROM customers WHERE service=? AND serial=? AND active=1',
-                              (service, serial)).fetchone():
-                raise Error(f'ไม่พบลูกค้า {serial}')
             if pause:
                 db.execute('INSERT OR REPLACE INTO customer_paused VALUES (?,?,?,?)',
                            (service, serial, reason, datetime.now(BKK).date().isoformat()))
@@ -372,6 +437,8 @@ def apply(data):
     action, service, serial = one('action'), one('service'), one('serial')
     if action in ('pause', 'resume'):
         return _set_paused(data, action == 'pause')
+    if action == 'storage':
+        return _set_storage(data)
     if service not in cloud_job_web.SERVICES:
         raise Error('บริการไม่ถูกต้อง')
     if not SERIAL_RE.match(serial):

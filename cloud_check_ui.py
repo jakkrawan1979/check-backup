@@ -219,9 +219,12 @@ _JS = r'''
     tables.addEventListener('filtered', update);
     form.addEventListener('submit', e => {
       const n = boxes().filter(b => b.checked).length;
-      const stop = e.submitter && e.submitter.value === 'pause';
+      const act = e.submitter && e.submitter.value, to = form.elements.bulk_storage;
+      let ask = (act === 'pause' ? 'หยุดตรวจ ' : 'กลับมาตรวจ ') + n + ' ราย?';
+      if (act === 'storage') ask = 'เปลี่ยนที่เก็บของ ' + n + ' ราย เป็น ' + to.options[to.selectedIndex].text + '?';
       if (!n) { window.alert('ยังไม่ได้เลือกลูกค้า'); e.preventDefault(); }
-      else if (!window.confirm((stop ? 'หยุดตรวจ ' : 'กลับมาตรวจ ') + n + ' ราย?')) e.preventDefault();
+      else if (act === 'storage' && !to.value) { window.alert('ยังไม่ได้เลือกที่เก็บใหม่'); e.preventDefault(); }
+      else if (!window.confirm(ask)) e.preventDefault();
     });
     update();
   })();

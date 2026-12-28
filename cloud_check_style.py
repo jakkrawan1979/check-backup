@@ -348,6 +348,8 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
 .cust-gone{display:flex;gap:6px;flex-shrink:0}
 .cust-bulk{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .cust-bulk input[name=reason]{flex:1 1 220px;width:auto}
+.cust-bulk .bulk-storage{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cust-bulk .bulk-storage select{width:auto}
 .cust-bulk .pick-all{display:flex;gap:8px;align-items:center;font-weight:600}
 input[type=checkbox][data-pick-all],td.pick input{width:18px;height:18px;min-height:0;padding:0}
 .toolbar select.group-filter{width:auto;min-width:150px}
