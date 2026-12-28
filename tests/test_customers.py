@@ -228,6 +228,72 @@ class CustomerWebTest(unittest.TestCase):
                 ccw.apply({'action': ['resume'], 'pick': bad})
         self.assertEqual(list(ccw.paused()), [('cloud-backup', 'NEW-1')])      # nothing changed on an error
 
+    def test_change_the_storage_of_several(self):
+        config = cloud_settings.load_config()
+        config['targets']['cloud-server'] = dict(config['targets'].get('cloud-server') or {}, endpoint='https://s3.example.com')
+        config['targets']['cloud-backup'] = {'endpoint': 'https://e2.example.com'}
+        config['providers'] = [{'id': 'obs-1', 'label': 'Huawei OBS', 'service': 'cloud-server', 'enabled': True},
+                               {'id': 'old-1', 'label': 'Old', 'service': 'cloud-server', 'enabled': False}]
+        cloud_settings.save_config(config)
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
+        both = ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1']
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        for value in ('auto', 'aws', 'idrive', 'obs-1'):
+            self.assertIn(f'<option value="{value}">', page)
+        self.assertNotIn('<option value="old-1">', page)                       # switched off
+
+        def change(key, picks=both):
+            return ccw.apply({'action': ['storage'], 'pick': picks, 'bulk_storage': [key]})
+
+        self.assertIn('2 ราย', change('obs-1'))
+        self.assertEqual(ccw.storages(), {('cloud-server', 'WA-TA-00'): 'obs-1', ('cloud-backup', 'NEW-1'): 'obs-1'})
+        change('aws')                                   # one name, the right storage for each group
+        self.assertEqual(ccw.storages(), {('cloud-server', 'WA-TA-00'): 'main', ('cloud-backup', 'NEW-1'): '_aws'})
+        change('idrive')
+        self.assertEqual(ccw.storages(), {('cloud-server', 'WA-TA-00'): '_idrive', ('cloud-backup', 'NEW-1'): 'main'})
+        change('auto')
+        self.assertEqual(ccw.storages(), {})
+        ccw.apply({'action': ['pause'], 'pick': both[:1]})
+        self.assertIn('ยังหยุดตรวจอยู่ 1 ราย', change('obs-1'))
+        for key, picks, message in (('', both, 'เลือกที่เก็บ'), ('old-1', both, 'ใช้ไม่ได้'), ('nope', both, 'ใช้ไม่ได้'),
+                                    ('aws', [], 'เลือกลูกค้า'), ('aws', both + ['cloud-server|NOPE'], 'ไม่พบ')):
+            with self.assertRaisesRegex(cloud_settings.SettingsError, message):
+                change(key, picks)
+        self.assertEqual(ccw.storages()[('cloud-server', 'WA-TA-00')], 'obs-1')       # nothing changed on an error
+
+    def test_group_retention_and_delete_several(self):
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New', note='keep me'))
+        both = ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1']
+
+        def bulk(action, picks=both, **fields):
+            return ccw.apply(dict(form(action=action, **fields), pick=picks))
+
+        self.assertIn('2 ราย', bulk('bulk-group', bulk_group=' cs-m '))
+        self.assertEqual({ccw.groups()[tuple(p.split('|'))] for p in both}, {'CS-M'})
+        bulk('bulk-retention', bulk_retention='  60   วัน ')
+        info = ccw.extra_info()
+        self.assertEqual({info[tuple(p.split('|'))]['retention'] for p in both}, {'60 วัน'})
+        self.assertEqual(info[('cloud-backup', 'NEW-1')]['note'], 'keep me')            # the rest is untouched
+        for action, fields, message in (('bulk-group', {'bulk_group': 'x' * 30}, 'กลุ่ม'),
+                                        ('bulk-retention', {'bulk_retention': 'x' * 101}, 'ยาวเกิน')):
+            with self.assertRaisesRegex(cloud_settings.SettingsError, message):
+                bulk(action, **fields)
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'ไม่พบ'):
+            bulk('bulk-delete', both + ['cloud-server|NOPE'])
+        self.assertIn(('cloud-backup', 'NEW-1'), {(r[0], r[1]) for r in cloud_job_web.customers()})   # none deleted
+        bulk('bulk-group', bulk_group='')                                  # empty clears it
+        self.assertNotIn(('cloud-backup', 'NEW-1'), ccw.stored_groups())
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        for value in ('bulk-group', 'bulk-retention', 'bulk-delete'):
+            self.assertIn(f'value="{value}"', page)
+        self.assertIn('2 ราย', bulk('bulk-delete'))
+        left = {(r[0], r[1]) for r in cloud_job_web.customers()}
+        self.assertFalse(left & {tuple(p.split('|')) for p in both})
+        ccw.apply(form(action='restore', service='cloud-backup', serial='NEW-1'))        # can be taken back
+        self.assertIn(('cloud-backup', 'NEW-1'), {(r[0], r[1]) for r in cloud_job_web.customers()})
+
     def test_group_filter_on_the_page(self):
         page = cloud_check_web.render(date(2026, 12, 10))
         page = page.decode() if isinstance(page, bytes) else page
