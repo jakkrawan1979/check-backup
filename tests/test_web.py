@@ -1,6 +1,7 @@
 """End-to-end tests against a real server on a random local port, using demo data."""
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import urllib.request
 from datetime import date
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.mkdtemp(prefix='cloud-check-test-'))
@@ -85,6 +87,22 @@ class DashboardTest(unittest.TestCase):
     def test_health(self):
         status, _, body = self.get('/health')
         self.assertEqual((status, body), (200, 'ok'))
+
+    def test_card_groups_customers_by_storage(self):
+        rows = [{'serial': 'A', 'status': 'pass', 'storage': 'Huawei OBS'},
+                {'serial': 'B', 'status': 'fail', 'storage': None},
+                {'serial': 'C', 'status': 'fail', 'storage': 'Huawei OBS'},
+                {'serial': 'D', 'status': 'pass', 'backup': {'bucket': 'Wasabi:bk-d'}},     # older result files
+                {'serial': 'E', 'status': 'pass', 'backup': {'bucket': 'bk-e/sub'}},
+                {'serial': 'F', 'status': 'fail'}]
+        with mock.patch.object(cloud_check_web.cloud_customer_web, 'storage_labels',
+                               return_value={('cloud-server', 'F'): 'IDrive e2'}):
+            card = cloud_check_web._card('cloud-server', 'Cloud-Server',
+                                         {'state': 'complete', 'rows': rows, 'passed': 3, 'failed': 3, 'total': 6})
+        names = re.findall(r'<p class="place"><b>(.*?)</b> <span>ผ่าน (\d+) / (\d+)</span>', card)
+        self.assertEqual(names, [('Huawei OBS', '1', '2'), ('AWS S3', '1', '1'), ('IDrive e2', '0', '1'),
+                                 ('Wasabi', '1', '1'), ('ไม่พบที่เก็บ', '0', '1')])
+        self.assertIn('href="#r-cloud-server-3"', card)          # cells still link to the row they stand for
 
     def test_dashboard_renders_thai_date_and_sections(self):
         status, headers, body = self.get(f'/?date={DAY.isoformat()}')

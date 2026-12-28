@@ -516,12 +516,13 @@ def check_service(service, target, db_path, now, environ=os.environ, opener=None
     return rows, details, error, unmatched
 
 
-def check_targets(service, targets, db_path, now, environ=os.environ, opener=None, max_age_hours=26):
+def check_targets(service, targets, db_path, now, environ=os.environ, opener=None, max_age_hours=26, places=None):
     """Check every customer of one service on all its storages (the main one plus other providers).
 
     A customer passes when a fresh backup is found in any of them. Buckets of other providers are shown as
     "Label:bucket". Returns (rows, details, error, unmatched buckets, notes); a provider without keys is skipped
     with a note, a provider that cannot be read makes the result incomplete (error).
+    `places`, when given, is filled with {serial: name of the storage the customer backs up to, or None}.
     """
     try:
         customers = master_list(db_path, service)
@@ -534,6 +535,7 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
     spots = {serial: [] for serial, _ in customers}     # serial -> [(client, bucket, prefix, folder, shown name)]
     unmatched, notes, failures, working, unreadable = [], [], [], 0, []
     usable = set()                                      # storages that could be listed
+    storage_of = {}                                     # shown bucket name -> the storage's name
     moved = {chosen.get(serial) for serial, _ in customers if serial not in paused}
     for target in targets:
         only_chosen = target.get('only_chosen')
@@ -541,6 +543,7 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
             continue
         extra = bool(target.get('provider_id'))
         label = target.get('storage_label') or service
+        storage_name = target.get('storage_label') or MAIN_NAMES.get(service, service)
         access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
         if not access or not secret:
             if extra:
@@ -566,9 +569,10 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
         where, free = locate(client, buckets, customers, target.get('buckets') or {}, refused)
         notes += [f'เปิดดูไม่ได้: {shown(b)} ({why})' for b, why in refused]
         unreadable += [shown(b) for b, _ in refused]
-        for serial, places in where.items():
+        for serial, at in where.items():
             if chosen.get(serial) == key or (serial not in chosen and not only_chosen):
-                spots[serial] += [(client, b, f, folder, shown(b)) for b, f in places]
+                spots[serial] += [(client, b, f, folder, shown(b)) for b, f in at]
+                storage_of.update({shown(b): storage_name for b, _ in at})
         if not only_chosen:                             # AWS buckets are the Cloud-Server customers' own
             unmatched += [shown(b) for b in free]
     if not working:
@@ -578,6 +582,12 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
         notes.append(f'หยุดตรวจ {len(skipped)} ราย: {", ".join(skipped)}')
     checked = [c for c in customers if c[0] not in paused]
     rows, details, errors = [], {}, 0
+    if places is not None:
+        names = {(t.get('provider_id') or 'main'): t.get('storage_label') or MAIN_NAMES.get(service, service)
+                 for t in targets}
+        for serial, _company in checked:
+            where_at = sorted({storage_of[spot[4]] for spot in spots[serial]})
+            places[serial] = ' + '.join(where_at) or names.get(chosen.get(serial))
     for serial, company in checked:
         if not spots[serial]:
             text = 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'
@@ -618,6 +628,8 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
                 text += ' (' + ', '.join(n + ('/' + p if p else '') for _, _, p, _, n in spots[serial]) + ')'
         rows.append((serial, company, status, text))
         details[serial] = found
+        if places is not None and found:                # it is where the newest file is
+            places[serial] = storage_of.get(found[4], places.get(serial))
     error = ' · '.join(failures) or None            # a storage that could not be read: results are incomplete
     if not error and errors and errors == sum(1 for s, _ in checked if spots[s]):
         error = f'ตรวจไม่ได้ทุก bucket — {next(r[3] for r in rows if r[3].startswith("ตรวจไม่ได้"))}'
@@ -754,9 +766,10 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         targets = service_targets(config, service)
         if not targets:
             continue
+        places = {}
         try:
             rows, details, error, unmatched, notes = check_targets(service, targets, db_path, now, environ, opener,
-                                                                   max_age)
+                                                                   max_age, places)
         except Exception as exc:                  # noqa: BLE001 - report it, and go on with the other service
             traceback.print_exc(file=out)
             rows, details, error, unmatched, notes = [], {}, f'การตรวจหยุดเพราะข้อผิดพลาด — {exc}', [], []
@@ -782,7 +795,7 @@ def run(config, db_path, services=SERVICES, dry_run=False, now=None, environ=os.
         if dry_run:
             continue
         try:
-            cloud_check_history.save(service, rows, error, now.astimezone(BKK), details=details)
+            cloud_check_history.save(service, rows, error, now.astimezone(BKK), details=details, places=places)
             target = (config.get('targets') or {}).get(service) or {}
             if rows and not error and not recording(target):
                 print(f'  ไม่บันทึกลงรายการ (ปิดการบันทึกของ {service} ไว้ในหน้าตั้งค่า)', file=out)

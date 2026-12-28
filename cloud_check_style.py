@@ -128,6 +128,9 @@ main{padding:32px 0 56px}
 .tape{display:flex;flex-wrap:wrap;gap:3px;margin-top:14px;padding:10px;background:var(--bg);border-radius:var(--r-md)}
 .tape a{position:relative;display:block;width:13px;height:22px;border-radius:3px;background:var(--pass)}
 .tape a.fail{background:var(--fail)}
+.card .place{display:flex;justify-content:space-between;gap:8px;margin-top:14px;font-size:.92rem}
+.card .place span{color:var(--muted)}
+.card .place+.tape{margin-top:6px}
 .card .foot{margin-top:12px;font-size:.84rem;color:var(--muted)}
 .card .error{margin-top:12px;padding:10px 12px;border-radius:var(--r-md);background:var(--pending-soft);color:var(--pending);font-size:.9rem}
 
