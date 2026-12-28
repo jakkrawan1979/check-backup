@@ -329,6 +329,9 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
 .cust-deleted li small{color:var(--muted)}
 .cust-deleted form{margin:0}
 .cust-fields label[hidden]{display:none}
+.bucket-test pre{margin:8px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:#f4f7f9;white-space:pre-wrap;word-break:break-word;font:inherit;font-size:.9rem}
+.bucket-test pre.ok{border-color:#9bd3b4;background:#e8f6ee}
+.bucket-test pre.bad{border-color:#efb0b0;background:#fdecec}
 .cust-gone{display:flex;gap:6px;flex-shrink:0}
 .cust-bulk{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .cust-bulk input[name=reason]{flex:1 1 220px;width:auto}

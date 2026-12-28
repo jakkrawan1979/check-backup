@@ -417,6 +417,55 @@ class AutoCheckTest(unittest.TestCase):
         self.assertIn('หยุดตรวจ 1 ราย: 12-3456', out)
         self.assertNotIn('bk-12-3456-daily', out)          # their bucket is not reported as nobody's
 
+    def test_a_customer_moved_to_one_storage_is_checked_only_there(self):
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript(cac.STORAGE_SCHEMA)
+            db.execute("INSERT INTO customer_storage VALUES ('cloud-backup','12-3456','obs-1')")
+        _, out = self.run_check()                                          # obs-1 is not configured yet
+        row = {r['serial']: r for r in self.history()['rows']}['12-3456']
+        self.assertEqual(row['status'], 'fail')                            # the old bucket no longer counts
+        self.assertIn('ยังตรวจที่นั่นไม่ได้', row['reason'])
+        self.assertNotIn('bk-12-3456-daily', out)                          # still known as theirs
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE customer_storage SET storage='main'")
+        self.run_check()
+        self.assertEqual({r['serial']: r for r in self.history()['rows']}['12-3456']['status'], 'pass')
+
+    def test_a_backup_customer_can_be_moved_to_aws(self):
+        # the Cloud-Server storage (AWS) holds bk-12-3456-daily; only a customer set to "_aws" is looked for there
+        server = dict(self.config['targets']['cloud-backup'], access_key_env='AWS_K', secret_key_env='AWS_S')
+        self.config['targets']['cloud-server'] = server
+        env = dict(self.env, AWS_K=KEY, AWS_S=SECRET)
+        labels = [t.get('storage_label') for t in cac.service_targets(self.config, 'cloud-backup')]
+        self.assertEqual(labels, ['IDrive e2', 'AWS S3'])
+        _, out = self.run_check(environ=env)
+        self.assertNotIn('AWS S3:', out)                                   # nobody moved: AWS is not even listed
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript(cac.STORAGE_SCHEMA)
+            db.execute("INSERT INTO customer_storage VALUES ('cloud-backup','12-3456','_aws')")
+        self.run_check(environ=env)
+        rows = {r['serial']: r for r in self.history()['rows']}
+        self.assertEqual(rows['12-3456']['status'], 'pass')
+        self.assertIn('AWS S3:bk-12-3456-daily', rows['12-3456']['detail'])
+        self.assertNotIn('AWS S3:', str([r for s, r in rows.items() if s != '12-3456']))
+
+    def test_probe_one_storage(self):
+        def probe(storage='main', bucket='', serial='12-3456'):
+            return cac.probe_storage(self.config, 'cloud-backup', storage, serial, bucket, self.env, None, NOW)
+
+        ok, text = probe()
+        self.assertTrue(ok, text)
+        self.assertIn('bk-12-3456-daily', text)
+        ok, text = probe(bucket='no-such-bucket')
+        self.assertFalse(ok)
+        self.assertIn('no-such-bucket', text)
+        ok, text = probe(serial='99-9999')
+        self.assertFalse(ok)
+        self.assertIn('ไม่พบ bucket', text)
+        ok, text = probe(storage='obs-1')
+        self.assertFalse(ok)
+        self.assertIn('ยังไม่ได้ตั้ง', text)
+
     def test_check_folder_setting(self):
         self.assertEqual(cac.check_folder('cloud-backup', {}), '$BACKUP')
         self.assertEqual(cac.check_folder('cloud-server', {}), '')

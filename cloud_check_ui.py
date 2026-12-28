@@ -86,21 +86,37 @@ _JS = r'''
     const dlg = $('#cust-dlg');
     if (!dlg) return;
     const f = $('form', dlg);
-    const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'group', 'bucket', 'items', 'retention', 'note'];
+    const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'group', 'storage', 'bucket', 'items', 'retention', 'note'];
     /* only the storages that check the chosen service are offered */
     const forService = () => $$('[data-for-service]', dlg).forEach(l => {
       const on = l.dataset.forService === f.elements.service.value;
       l.hidden = !on;
-      $('input', l).disabled = !on;
+      const input = $('input', l);
+      if (input) input.disabled = !on; else l.disabled = !on;
+      if (!on && l.selected) f.elements.storage.value = '';
+    });
+    const testButton = $('[data-bucket-test]', dlg), testResult = $('[data-test-result]', dlg);
+    testButton.addEventListener('click', () => {
+      const body = new URLSearchParams(new FormData(f));
+      body.set('action', 'testbucket');
+      testButton.disabled = true;
+      testResult.hidden = false; testResult.className = ''; testResult.textContent = 'กำลังทดสอบ…';
+      fetch('/customers', { method: 'POST', body })
+        .then(r => r.json())
+        .then(r => { testResult.textContent = r.text; testResult.className = r.ok ? 'ok' : 'bad'; })
+        .catch(() => { testResult.textContent = 'ทดสอบไม่สำเร็จ — โหลดหน้าใหม่แล้วลองอีกครั้ง'; testResult.className = 'bad'; })
+        .finally(() => { testButton.disabled = false; });
     });
     f.elements.service.addEventListener('change', forService);
     const open = c => {
       f.reset();
+      testResult.hidden = true;
       const edit = !!c;
       c = c || {};
       keys.forEach(k => { if (f.elements[k]) f.elements[k].value = c[k] !== undefined ? c[k] : (k === 'service' ? f.elements[k].value : ''); });
       Array.from(f.elements).filter(el => el.name.startsWith('bucket_')).forEach(el => { el.value = c[el.name] || ''; });
       forService();
+      f.elements.storage.value = c.storage || '';
       f.elements.orig_service.value = edit ? c.service : '';
       f.elements.orig_serial.value = edit ? c.serial : '';
       $('[data-cust-title]', dlg).textContent = edit ? 'แก้ไขลูกค้า ' + c.serial : 'เพิ่มลูกค้า';
