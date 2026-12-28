@@ -87,11 +87,20 @@ _JS = r'''
     if (!dlg) return;
     const f = $('form', dlg);
     const keys = ['service', 'serial', 'accid', 'company', 'add_1', 'add_2', 'size', 'group', 'bucket', 'items', 'retention', 'note'];
+    /* only the storages that check the chosen service are offered */
+    const forService = () => $$('[data-for-service]', dlg).forEach(l => {
+      const on = l.dataset.forService === f.elements.service.value;
+      l.hidden = !on;
+      $('input', l).disabled = !on;
+    });
+    f.elements.service.addEventListener('change', forService);
     const open = c => {
       f.reset();
       const edit = !!c;
       c = c || {};
       keys.forEach(k => { if (f.elements[k]) f.elements[k].value = c[k] !== undefined ? c[k] : (k === 'service' ? f.elements[k].value : ''); });
+      Array.from(f.elements).filter(el => el.name.startsWith('bucket_')).forEach(el => { el.value = c[el.name] || ''; });
+      forService();
       f.elements.orig_service.value = edit ? c.service : '';
       f.elements.orig_serial.value = edit ? c.serial : '';
       $('[data-cust-title]', dlg).textContent = edit ? 'แก้ไขลูกค้า ' + c.serial : 'เพิ่มลูกค้า';

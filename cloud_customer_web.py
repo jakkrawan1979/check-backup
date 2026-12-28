@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 import cloud_auto_check
 import cloud_customer_import
 import cloud_job_web
+import cloud_providers
 import cloud_settings
 import cloud_settings_web
 
@@ -168,6 +169,7 @@ def edit_button(service, serial, accid, company, add1, add2, size, bucket='', ex
     data = json.dumps({'service': service, 'serial': serial, 'accid': accid, 'company': company,
                        'add_1': add1, 'add_2': add2, 'size': size, 'bucket': bucket,
                        'group': stored_groups().get((service, serial), ''),
+                       **{f'bucket_{pid}': m.get(serial, '') for pid, m in provider_buckets().items()},
                        **{k: extra.get(k, '') for k, _l, _n in EXTRA}}, ensure_ascii=False)
     return (f'<button type="button" class="btn btn-quiet btn-xs" data-cust-edit="{_h(data)}" '
             f'aria-label="แก้ไข {_h(serial)}">แก้ไข</button>')
@@ -200,6 +202,11 @@ def dialog(day, back=''):
         f'<label{" class=wide" if key in ("company", "add_1", "add_2") else ""}>{label}'
         f'<input name="{key}" maxlength="{limit}"{" required" if key == "company" else ""}></label>'
         for key, label, limit in FIELDS)
+    others = ''.join(
+        f'<label class="wide" data-for-service="{_h(p.get("service"))}">Bucket ที่ {_h(p.get("label") or p["id"])} '
+        f'<small>(ผู้ให้บริการเพิ่มเติม · เว้นว่าง = หาเองจาก Serial)</small>'
+        f'<input name="bucket_{_h(p["id"])}" maxlength="260" placeholder="เช่น ชื่อ-bucket หรือ ชื่อ-bucket/โฟลเดอร์"></label>'
+        for p in _providers(cloud_settings.load_config()))
     return f'''<dialog id="cust-dlg" aria-labelledby="cust-dlg-title">
 <form method="post" action="/customers" class="cust-form">
 <div class="dlg-head"><h2 id="cust-dlg-title" data-cust-title>เพิ่มลูกค้า</h2><p>แฟ้มหลักลูกค้า</p></div>
@@ -216,8 +223,9 @@ def dialog(day, back=''):
 <datalist id="cust-groups">{"".join(f'<option value="{_h(g)}">{_h(g)}</option>' for g in sorted(set(GROUPS) | set(stored_groups().values())))}</datalist></label>
 <label>ระยะเวลาเก็บ<input name="retention" maxlength="100" placeholder="เช่น 30 วัน"></label>
 <label>หมายเหตุ<input name="note" maxlength="500"></label>
-<label class="wide">Bucket <small>(ถ้าชื่อ bucket ไม่มี Serial เช่น cs.wak หรือ bucket/โฟลเดอร์ · เว้นว่าง = หาเอง)</small>
+<label class="wide">Bucket ที่เก็บหลัก <small>(AWS S3 / IDrive e2 · ถ้าชื่อ bucket ไม่มี Serial เช่น cs.wak หรือ bucket/โฟลเดอร์ · เว้นว่าง = หาเอง)</small>
 <input name="bucket" maxlength="260" placeholder="เว้นว่างได้"></label>
+{others}
 </div>
 <div class="dialog-actions"><button type="submit" class="btn btn-danger" name="action" value="delete" data-cust-delete
  formnovalidate hidden>ลบลูกค้า</button><span class="grow"></span>
@@ -226,29 +234,61 @@ def dialog(day, back=''):
 </form></dialog>'''
 
 
-def _set_bucket(service, serial, bucket, old=None):
+def _providers(config, service=None):
+    return [p for p in cloud_providers.providers(config) if service is None or p.get('service') == service]
+
+
+def provider_buckets():
+    """{provider id: {serial: 'bucket[/folder]'}} for the storages added on the settings page."""
+    out = {}
+    for p in _providers(cloud_settings.load_config()):
+        buckets = p.get('buckets') if isinstance(p.get('buckets'), dict) else {}
+        out[p['id']] = {k: v for k, v in buckets.items() if isinstance(v, str)}
+    return out
+
+
+def _set_bucket(service, serial, bucket, old=None, extra=None):
+    """Store a customer's buckets: `bucket` for the main storage, `extra` {provider id: bucket} for the others.
+
+    `old` is the serial being renamed (same service). A provider missing from `extra` keeps what it has.
+    """
     config = cloud_settings.load_config()
     if config is None:
         if bucket:
             raise Error('ยังไม่ได้ตั้งค่าการตรวจอัตโนมัติ จึงยังกำหนด bucket ไม่ได้ (เว้นช่อง Bucket ว่าง)')
         return
+    before = json.dumps(config, sort_keys=True)
+
+    def put(holder, value):
+        buckets = holder.get('buckets')
+        if not isinstance(buckets, dict):
+            if not value:
+                return
+            buckets = holder['buckets'] = {}
+        if old:
+            buckets.pop(old, None)
+        if value:
+            buckets[serial] = value
+        elif isinstance(buckets.get(serial), str):
+            del buckets[serial]
+
     target = (config.get('targets') or {}).get(service)
-    if target is None:
-        if bucket:
-            raise Error(f'ไม่มีการตรวจอัตโนมัติของ {cloud_job_web.SERVICES[service]} ใน auto_check.json')
-        return
-    buckets = target.get('buckets')
-    if not isinstance(buckets, dict):
-        buckets = target['buckets'] = {}
-    before = dict(buckets)
-    if old and old in buckets and isinstance(buckets[old], str):
-        del buckets[old]
-    if bucket:
-        buckets[serial] = bucket
-    elif isinstance(buckets.get(serial), str):
-        del buckets[serial]
-    if buckets != before:
+    if target is not None:
+        put(target, bucket)
+    elif bucket:
+        raise Error(f'ไม่มีการตรวจอัตโนมัติของ {cloud_job_web.SERVICES[service]} ใน auto_check.json')
+    for provider in _providers(config, service):
+        current = provider.get('buckets') if isinstance(provider.get('buckets'), dict) else {}
+        kept = current.get(old) if old else current.get(serial)
+        value = (extra or {}).get(provider['id'], kept if isinstance(kept, str) else None)
+        if value is not None:
+            put(provider, value)
+    if json.dumps(config, sort_keys=True) != before:
         cloud_settings.save_config(config)
+
+
+def _clear_buckets(service, serial):
+    _set_bucket(service, serial, '', extra={p['id']: '' for p in _providers(cloud_settings.load_config(), service)})
 
 
 def apply(data):
@@ -288,7 +328,7 @@ def apply(data):
                 raise Error(f'ต้อง “ลบลูกค้า” {serial} ก่อน จึงจะลบถาวรได้')
             for table in ('customers', 'customer_details', 'customer_groups', 'customer_paused'):
                 db.execute(f'DELETE FROM {table} WHERE service=? AND serial=?', (service, serial))
-            _set_bucket(service, serial, '')
+            _clear_buckets(service, serial)
             return f'ลบ {serial} ถาวรแล้ว (ประวัติผลตรวจเดิมยังอยู่)'
         if action != 'save':
             raise Error('คำสั่งไม่ถูกต้อง')
@@ -314,6 +354,14 @@ def apply(data):
         bucket = one('bucket')
         if bucket and not BUCKET_RE.match(bucket):
             raise Error(f'Bucket “{bucket}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
+        extra_buckets = {}
+        for provider in _providers(cloud_settings.load_config(), service):
+            key = f'bucket_{provider["id"]}'
+            if key in data:
+                value = one(key)
+                if value and not BUCKET_RE.match(value):
+                    raise Error(f'Bucket “{value}” ไม่ถูกต้อง (ตัวพิมพ์เล็ก ตัวเลข . - และ /โฟลเดอร์ ได้)')
+                extra_buckets[provider['id']] = value
         orig_service, orig_serial = one('orig_service'), one('orig_serial')
         editing = bool(orig_serial)
         if editing and (orig_service, orig_serial) != (service, serial):
@@ -347,8 +395,8 @@ def apply(data):
             db.execute('INSERT INTO customer_groups VALUES (?,?,?)', (service, serial, group))
         old = orig_serial if editing and orig_service == service and orig_serial != serial else None
         if editing and orig_service != service:
-            _set_bucket(orig_service, orig_serial, '')
-        _set_bucket(service, serial, bucket, old)
+            _clear_buckets(orig_service, orig_serial)
+        _set_bucket(service, serial, bucket, old, extra_buckets)
     return f'{"บันทึกการแก้ไข" if editing else "เพิ่ม"} {serial} {values["company"]} แล้ว'
 
 

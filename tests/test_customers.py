@@ -116,6 +116,37 @@ class CustomerWebTest(unittest.TestCase):
         with self.assertRaisesRegex(cloud_settings.SettingsError, 'ไม่พบ'):
             ccw.apply(form(action='purge', service='cloud-server', serial='WA-TA-00'))
 
+    def test_bucket_at_another_provider(self):
+        config = cloud_settings.load_config()
+        config['providers'] = [
+            {'id': 'obs-1', 'label': 'Huawei OBS', 'service': 'cloud-server', 'enabled': True, 'buckets': {}},
+            {'id': 'obs-2', 'label': 'Huawei 2', 'service': 'cloud-backup', 'enabled': True, 'buckets': {}}]
+        cloud_settings.save_config(config)
+
+        def stored():
+            return {p['id']: p['buckets'] for p in cloud_settings.load_config()['providers']}
+
+        def save(**fields):
+            ccw.apply(form(action='save', company='Old Name', orig_service='cloud-server', **fields))
+
+        save(service='cloud-server', serial='WA-TA-00', orig_serial='WA-TA-00', **{'bucket_obs-1': 'cs-wak/Data'})
+        self.assertEqual(stored(), {'obs-1': {'WA-TA-00': 'cs-wak/Data'}, 'obs-2': {}})
+        self.assertEqual(self.buckets(), {})                                 # the main storage is not touched
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        self.assertIn('name="bucket_obs-1"', page)
+        self.assertIn('&quot;bucket_obs-1&quot;: &quot;cs-wak/Data&quot;', page)     # the edit dialog is filled in
+        save(service='cloud-server', serial='WA-TA-05', orig_serial='WA-TA-00')      # renamed, field not sent
+        self.assertEqual(stored()['obs-1'], {'WA-TA-05': 'cs-wak/Data'})
+        save(service='cloud-server', serial='WA-TA-05', orig_serial='WA-TA-05', **{'bucket_obs-1': ''})
+        self.assertEqual(stored()['obs-1'], {})
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'ไม่ถูกต้อง'):
+            save(service='cloud-server', serial='WA-TA-05', orig_serial='WA-TA-05', **{'bucket_obs-1': 'Bad Name'})
+        save(service='cloud-server', serial='WA-TA-05', orig_serial='WA-TA-05', **{'bucket_obs-1': 'cs-wak'})
+        ccw.apply(form(action='delete', service='cloud-server', serial='WA-TA-05'))
+        ccw.apply(form(action='purge', service='cloud-server', serial='WA-TA-05'))
+        self.assertEqual(stored()['obs-1'], {})
+
     def test_pause_and_resume_several(self):
         ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
         picks = {'action': ['pause'], 'pick': ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1'],

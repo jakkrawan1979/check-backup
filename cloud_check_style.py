@@ -328,6 +328,7 @@ footer.site span[aria-hidden]{color:#6f8299;margin:0 4px}
 .cust-deleted li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border:1px solid var(--line);border-radius:var(--r-md)}
 .cust-deleted li small{color:var(--muted)}
 .cust-deleted form{margin:0}
+.cust-fields label[hidden]{display:none}
 .cust-gone{display:flex;gap:6px;flex-shrink:0}
 .cust-bulk{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .cust-bulk input[name=reason]{flex:1 1 220px;width:auto}
