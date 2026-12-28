@@ -169,6 +169,37 @@ class ProvidersWebTest(unittest.TestCase):
     def config(self):
         return json.loads(cloud_settings.CONFIG.read_text(encoding='utf-8'))
 
+    def test_main_storages_are_listed_and_can_be_switched_off(self):
+        main = {'endpoint': 'https://s3.ap-southeast-1.amazonaws.com', 'region': 'ap-southeast-1',
+                'access_key_env': 'AWS_ACCESS_KEY_ID', 'secret_key_env': 'AWS_SECRET_ACCESS_KEY'}
+        cloud_settings.CONFIG.write_text(json.dumps({'targets': {'cloud-server': main}}), encoding='utf-8')
+        cloud_settings.write_env({'AWS_ACCESS_KEY_ID': 'AKIDMAIN', 'AWS_SECRET_ACCESS_KEY': 'MAINSECRET'})
+        _, _, page = self.request('/')
+        self.assertIn('AWS S3', page)
+        self.assertIn('s3.ap-southeast-1.amazonaws.com', page)
+        self.assertNotIn('MAINSECRET', page)
+
+        def fake(client):
+            return ['00-0003']
+        with mock.patch.object(cloud_auto_check.Client, 'list_buckets', fake):
+            _, headers, _ = self.post(action='main-test', id='cloud-server')
+            _, _, page = self.request(headers['Location'].split('#')[0])
+        self.assertIn('AWS S3: เชื่อมต่อได้ เห็น 1 bucket', page)
+        status, _, body = self.post(action='main-toggle', id='cloud-server')     # nothing else would check them
+        self.assertEqual(status, 400)
+        self.assertIn('ไม่มีที่เก็บ', body)
+        self.assertNotIn('disabled', self.config()['targets']['cloud-server'])
+        self.post(action='add', **dict(GOOD, service='cloud-server', enabled='1'))
+        cloud_settings.write_env({'PROVIDER_WASABI_1_ACCESS_KEY_ID': 'A', 'PROVIDER_WASABI_1_SECRET_ACCESS_KEY': 'B'})
+        self.assertEqual(self.post(action='main-toggle', id='cloud-server')[0], 303)
+        self.assertTrue(self.config()['targets']['cloud-server']['disabled'])
+        names = [t.get('storage_label') for t in cloud_auto_check.service_targets(self.config(), 'cloud-server')]
+        self.assertEqual(names, ['Wasabi'])
+        for action in ('toggle', 'delete'):                      # the only one left cannot be taken away
+            self.assertEqual(self.post(action=action, id='wasabi-1')[0], 400, action)
+        self.post(action='main-toggle', id='cloud-server')
+        self.assertNotIn('disabled', self.config()['targets']['cloud-server'])
+
     def test_add_edit_toggle_delete(self):
         _, _, page = self.request('/')
         self.assertIn('id="providers"', page)

@@ -50,7 +50,17 @@ input:hover,select:hover{border-color:#9fb0c2}
 /* 1 Navbar */
 .navbar{background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:40}
 .navbar .wrap{display:flex;align-items:center;gap:18px;min-height:66px}
-.logo{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);margin-right:auto}
+.brandbox{display:flex;align-items:flex-end;gap:8px;margin-right:auto}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink)}
+.ver-btn{font:inherit;font-size:.74rem;font-weight:700;line-height:1;color:var(--teal-dark);background:#e6f4ef;border:1px solid #b9ddd0;border-radius:999px;padding:4px 9px;cursor:pointer;white-space:nowrap}
+.ver-panel{margin:auto;width:min(560px,calc(100vw - 32px));max-height:80vh;overflow:auto;padding:20px 22px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);box-shadow:0 18px 50px rgba(23,40,58,.22)}
+.ver-panel::backdrop{background:rgba(23,40,58,.35)}
+.ver-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.ver-head h2{margin:0;font-size:1.15rem}
+.ver-panel h3{margin:16px 0 6px;font-size:1rem}
+.ver-panel h3 small{font-weight:400;color:var(--muted)}
+.ver-panel ul{margin:0;padding-left:20px}
+.ver-panel li{margin:3px 0}
 .logo-mark{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:var(--teal);color:#fff}
 .logo-mark svg{width:22px;height:22px}
 .logo b{white-space:nowrap;font-size:1.1rem;font-weight:800;display:block;line-height:1.15}

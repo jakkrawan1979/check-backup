@@ -210,9 +210,13 @@ def dialog(day, back=''):
         f'<small>(เว้นว่าง = หาเองจาก Serial)</small>'
         f'<input name="bucket_{_h(pid)}" maxlength="260" placeholder="เช่น ชื่อ-bucket หรือ ชื่อ-bucket/โฟลเดอร์"></label>'
         for pid, (svc, name) in extra_storages.items())
-    choices = ''.join(f'<option value="main" data-for-service="{k}">{v} (ที่เก็บหลัก)</option>'
-                      for k, v in MAIN_STORAGE.items())
+    targets = (cloud_settings.load_config() or {}).get('targets') or {}
+    closed = {k for k in MAIN_STORAGE if (targets.get(k) or {}).get('disabled')}      # switched off on settings
+    choices = ''.join(f'<option value="main" data-for-service="{k}">{v} (ที่เก็บหลัก)'
+                      f'{" (ปิดใช้อยู่)" if k in closed else ""}</option>' for k, v in MAIN_STORAGE.items())
     off = {p['id'] for p in _providers(cloud_settings.load_config()) if not p.get('enabled')}
+    if 'cloud-server' in closed:
+        off.add(cloud_auto_check.AWS_FOR_BACKUP)
     choices += ''.join(f'<option value="{_h(pid)}" data-for-service="{_h(svc)}">'
                        f'{_h(name)}{" (ปิดใช้อยู่)" if pid in off else ""}</option>'
                        for pid, (svc, name) in extra_storages.items())
