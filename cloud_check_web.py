@@ -322,7 +322,8 @@ def _customers(iso, statuses, master, notice):
     return (cloud_job_web.customers_section(iso, statuses, master, actions, cloud_customer_web.toolbar(iso, notice),
                                             link=lambda svc, serial: cloud_customer_detail.link(svc, serial, iso),
                                             groups=cloud_customer_web.groups(), paused=cloud_customer_web.paused(),
-                                            bulk=cloud_customer_web.bulk_bar(iso))
+                                            bulk=cloud_customer_web.bulk_bar(iso),
+                                            storage=cloud_customer_web.storage_labels())
             + cloud_customer_web.dialog(iso))
 
 

@@ -359,6 +359,55 @@ PAUSE_SCHEMA = '''CREATE TABLE IF NOT EXISTS customer_paused (
 );'''
 
 
+STORAGE_SCHEMA = '''CREATE TABLE IF NOT EXISTS customer_storage (
+ service TEXT NOT NULL, serial TEXT NOT NULL, storage TEXT NOT NULL, PRIMARY KEY (service, serial)
+);'''
+
+
+def chosen_storage(db_path, service):
+    """{serial: 'main' or provider id} for customers moved to one storage; the others are looked for in all."""
+    with closing(sqlite3.connect(f'file:{Path(db_path).resolve()}?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='customer_storage'").fetchone():
+            return {}
+        return dict(db.execute('SELECT serial, storage FROM customer_storage WHERE service=?', (service,)))
+
+
+def probe_storage(config, service, storage, serial, bucket, environ, opener=None, now=None, max_age_hours=26):
+    """(ok, text): try one storage for one customer, with the bucket typed on the page ('' = find it)."""
+    now = now or datetime.now(timezone.utc)
+    target = next((t for t in service_targets(config, service) if (t.get('provider_id') or 'main') == storage), None)
+    if target is None:
+        return False, 'ยังไม่ได้ตั้งค่าที่เก็บนี้ หรือปิดใช้อยู่'
+    access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
+    if not access or not secret:
+        return False, 'ยังไม่ได้ตั้งคีย์บน server'
+    token = environ.get(target['session_token_env']) if target.get('session_token_env') else None
+    client = Client(target['endpoint'], target['region'], access, secret, target.get('url_style', 'virtual'),
+                    opener, token)
+    try:
+        folder = check_folder(service, target)
+        buckets = client.list_buckets()
+        if bucket and bucket.partition('/')[0] not in buckets:
+            return False, (f'เชื่อมต่อได้ แต่ไม่เห็น bucket “{bucket.partition("/")[0]}” '
+                           f'(เห็น {len(buckets)} bucket: {", ".join(buckets[:10])}{" …" if len(buckets) > 10 else ""})')
+        where, _ = locate(client, buckets, [(serial, '')], {serial: bucket} if bucket else {})
+        spots = where[serial]
+        if not spots:
+            return False, (f'เชื่อมต่อได้ แต่ไม่พบ bucket หรือโฟลเดอร์ที่มี {serial} '
+                           f'(เห็น {len(buckets)} bucket: {", ".join(buckets[:10])}{" …" if len(buckets) > 10 else ""})')
+        hits = []
+        for name, prefix in spots:
+            items, _used = only_folder(list(client.objects(name, prefix, folders=True)), prefix, folder)
+            hits.append(summarize(name, [i for i in items if not i[0].endswith('/')], now - ARRIVAL_WINDOW))
+    except CheckError as exc:
+        return False, f'เชื่อมต่อไม่ได้ — {exc}'
+    found = merge(hits)
+    status, text = judge(found, now, max_age_hours)
+    places = ', '.join(n + ('/' + p if p else '') for n, p in spots)
+    count = f' · {found[3]:,} ไฟล์' if found else ''
+    return status == 'pass', f'เชื่อมต่อได้ · {places}{count} · {"ผ่าน" if status == "pass" else "ไม่ผ่าน"}: {text}'
+
+
 def paused_serials(db_path, service):
     """Customers the web page has set to "do not check"."""
     with closing(sqlite3.connect(f'file:{Path(db_path).resolve()}?mode=ro', uri=True)) as db:
@@ -476,13 +525,19 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
     try:
         customers = master_list(db_path, service)
         paused = paused_serials(db_path, service)
+        chosen = chosen_storage(db_path, service)
     except (CheckError, sqlite3.Error) as exc:
         return [], {}, str(exc), [], []
     if not customers:
         return [], {}, 'ไม่มีลูกค้าในแฟ้มหลัก', [], []
     spots = {serial: [] for serial, _ in customers}     # serial -> [(client, bucket, prefix, folder, shown name)]
     unmatched, notes, failures, working, unreadable = [], [], [], 0, []
+    usable = set()                                      # storages that could be listed
+    moved = {chosen.get(serial) for serial, _ in customers if serial not in paused}
     for target in targets:
+        only_chosen = target.get('only_chosen')
+        if only_chosen and target['provider_id'] not in moved:
+            continue
         extra = bool(target.get('provider_id'))
         label = target.get('storage_label') or service
         access, secret = environ.get(target['access_key_env']), environ.get(target['secret_key_env'])
@@ -503,14 +558,18 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
                             if 'โฟลเดอร์' not in str(exc) else str(exc))
             continue
         working += 1
+        key = target.get('provider_id') or 'main'
+        usable.add(key)
         shown = (lambda b: f'{label}:{b}') if extra else (lambda b: b)
         refused = []
         where, free = locate(client, buckets, customers, target.get('buckets') or {}, refused)
         notes += [f'เปิดดูไม่ได้: {shown(b)} ({why})' for b, why in refused]
         unreadable += [shown(b) for b, _ in refused]
         for serial, places in where.items():
-            spots[serial] += [(client, b, f, folder, shown(b)) for b, f in places]
-        unmatched += [shown(b) for b in free]
+            if chosen.get(serial) == key or (serial not in chosen and not only_chosen):
+                spots[serial] += [(client, b, f, folder, shown(b)) for b, f in places]
+        if not only_chosen:                             # AWS buckets are the Cloud-Server customers' own
+            unmatched += [shown(b) for b in free]
     if not working:
         return [], {}, ' · '.join(failures) or 'ไม่มีที่เก็บข้อมูลที่ตรวจได้', [], notes
     skipped = [s for s, _ in customers if s in paused]
@@ -521,6 +580,13 @@ def check_targets(service, targets, db_path, now, environ=os.environ, opener=Non
     for serial, company in checked:
         if not spots[serial]:
             text = 'ไม่พบ bucket หรือโฟลเดอร์ของลูกค้านี้'
+            if serial in chosen:
+                name = next((t.get('storage_label') or service for t in targets
+                             if (t.get('provider_id') or 'main') == chosen[serial]), chosen[serial])
+                text += f' ที่ {name}'
+                if chosen[serial] not in usable:
+                    text = (f'ตั้งให้ตรวจที่ {name} แต่ยังตรวจที่นั่นไม่ได้ '
+                            '(ยังไม่ได้ใส่คีย์ ปิดใช้ ถูกลบ หรือเชื่อมต่อไม่ได้)')
             if unreadable:                  # it may be inside one of these: say so instead of "there is none"
                 more = ' …' if len(unreadable) > 5 else ''
                 text += f' (เปิดดูไม่ได้ {len(unreadable)} bucket: {", ".join(unreadable[:5])}{more})'
@@ -596,11 +662,20 @@ def add_warnings(service, rows, details, day):
     return out
 
 
+AWS_FOR_BACKUP = '_aws'       # not a valid provider id, so it cannot collide with one
+
+
 def service_targets(config, service):
     """The storages that hold one service's backups: targets.<service> plus enabled providers for it."""
     main = (config.get('targets') or {}).get(service)
     out = [main] if main else []
     folder = check_folder_value(service, main) if main else None
+    server = (config.get('targets') or {}).get('cloud-server')
+    if service == 'cloud-backup' and main and server:       # AWS, only for customers moved there
+        aws = {k: server[k] for k in ('endpoint', 'region', 'url_style', 'access_key_env', 'secret_key_env',
+                                      'session_token_env') if k in server}
+        out.append(dict(aws, buckets=main.get('aws_buckets') or {}, folder=folder, storage_label='AWS S3',
+                        provider_id=AWS_FOR_BACKUP, only_chosen=True))
     out += [cloud_providers.as_target(p, folder) for p in cloud_providers.providers(config)
             if p.get('service') == service and p.get('enabled')]
     return out
@@ -705,6 +780,8 @@ def show_files(config, db_path, serial, environ=os.environ, opener=None, out=sys
         except (CheckError, sqlite3.Error):
             continue
         if not customers or not access or not secret:
+            continue
+        if target.get('only_chosen') and chosen_storage(db_path, service).get(serial) != target['provider_id']:
             continue
         shown = True
         token = environ.get(target['session_token_env']) if target.get('session_token_env') else None

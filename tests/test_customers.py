@@ -147,6 +147,38 @@ class CustomerWebTest(unittest.TestCase):
         ccw.apply(form(action='purge', service='cloud-server', serial='WA-TA-05'))
         self.assertEqual(stored()['obs-1'], {})
 
+    def test_move_to_another_provider(self):
+        config = cloud_settings.load_config()
+        config['providers'] = [{'id': 'obs-1', 'label': 'Huawei OBS', 'service': 'cloud-server', 'enabled': True}]
+        cloud_settings.save_config(config)
+        save = lambda serial='WA-TA-00', orig='WA-TA-00', **f: ccw.apply(form(      # noqa: E731
+            action='save', service='cloud-server', serial=serial, company='Old Name',
+            orig_service='cloud-server', orig_serial=orig, **f))
+        save(storage='obs-1')
+        self.assertEqual(ccw.storages(), {('cloud-server', 'WA-TA-00'): 'obs-1'})
+        page = cloud_check_web.render(date(2026, 12, 10))
+        page = page.decode() if isinstance(page, bytes) else page
+        for part in ('name="storage"', 'data-bucket-test', 'ที่เก็บ: Huawei OBS'):
+            self.assertIn(part, page)
+        save(serial='WA-TA-01')                                            # renamed, field not sent: kept
+        self.assertEqual(ccw.storages(), {('cloud-server', 'WA-TA-01'): 'obs-1'})
+        with self.assertRaisesRegex(cloud_settings.SettingsError, 'ผู้ให้บริการ'):
+            save(serial='WA-TA-01', orig='WA-TA-01', storage='nope')
+        save(serial='WA-TA-01', orig='WA-TA-01', storage='')
+        self.assertEqual(ccw.storages(), {})
+
+    def test_move_a_backup_customer_to_aws(self):
+        ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New', storage='_aws',
+                       bucket__aws='aws-bucket'))
+        self.assertEqual(ccw.storages(), {('cloud-backup', 'NEW-1'): '_aws'})
+        self.assertEqual(ccw.storage_labels(), {('cloud-backup', 'NEW-1'): 'AWS S3'})
+        config = cloud_settings.load_config()
+        self.assertEqual(config['targets']['cloud-backup']['aws_buckets'], {'NEW-1': 'aws-bucket'})
+        self.assertEqual(config['targets']['cloud-server'].get('buckets'), {})    # not the server customers' list
+        ccw.apply(form(action='delete', service='cloud-backup', serial='NEW-1'))
+        ccw.apply(form(action='purge', service='cloud-backup', serial='NEW-1'))
+        self.assertEqual(cloud_settings.load_config()['targets']['cloud-backup']['aws_buckets'], {})
+
     def test_pause_and_resume_several(self):
         ccw.apply(form(action='save', service='cloud-backup', serial='NEW-1', company='New'))
         picks = {'action': ['pause'], 'pick': ['cloud-server|WA-TA-00', 'cloud-backup|NEW-1'],

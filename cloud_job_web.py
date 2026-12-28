@@ -89,7 +89,7 @@ def group_select(names):
 
 
 def customers_section(day, statuses, master, actions=None, toolbar='', link=None, groups=None, paused=None,
-                      bulk=''):
+                      bulk='', storage=None):
     """Master-list table with each customer's status for `day`.
 
     `actions(row)` returns the HTML of the edit cell for one master row; `toolbar` goes above the tables.
@@ -98,7 +98,7 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
         return (f'<section id="customers" class="panel">{toolbar}<h3>แฟ้มหลักลูกค้า</h3>'
                 '<p class="lead">ยังไม่มีลูกค้าในแฟ้มหลัก — กด “เพิ่มลูกค้า” หรือนำเข้าด้วย <code>cloud_customer_import.py</code> '
                 'กับไฟล์ CLOUD-SERVER.sql และ CLOUD-BACKUP.sql ตามขั้นตอนใน README</p></section>')
-    groups, paused = groups or {}, paused or {}
+    groups, paused, storage = groups or {}, paused or {}, storage or {}
     tables = []
     for service, label in SERVICES.items():
         rows = []
@@ -107,6 +107,8 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
                 continue
             stop = paused.get((service, serial))
             state = 'paused' if stop else statuses.get((service, serial), 'none')
+            where = (f'<br><small class="count">ที่เก็บ: {h(storage[(service, serial)])}</small>'
+                     if (service, serial) in storage else '')
             why = f'<br><small class="count">{h(stop[0])}</small>' if stop and stop[0] else ''
             tick = (f'<td class="pick no-print"><input type="checkbox" name="pick" form="cust-bulk" '
                     f'value="{h(service)}|{h(serial)}" aria-label="เลือก {h(serial)}"></td>') if bulk else ''
@@ -114,7 +116,7 @@ def customers_section(day, statuses, master, actions=None, toolbar='', link=None
             serial_cell = f'<a href="{h(link(service, serial))}">{h(serial)}</a>' if link else h(serial)
             group = groups.get((service, serial), '')
             rows.append(f'<tr data-status="{state}" data-group="{h(group)}">{tick}<td>{serial_cell}</td><td>{h(accid)}</td>'
-                        f'<td class="wrap-any">{h(company)}</td><td>{h(group) or "-"}</td><td>{h(size) or "-"}</td>'
+                        f'<td class="wrap-any">{h(company)}{where}</td><td>{h(group) or "-"}</td><td>{h(size) or "-"}</td>'
                         f'<td><span class="badge {cls}">{text}</span>{why}</td>'
                         f'<td class="wrap-any">{h(" ".join(x for x in (add1, add2) if x))}</td>'
                         + (f'<td class="no-print">{actions((svc, serial, accid, company, add1, add2, size))}</td>'
