@@ -201,11 +201,13 @@ def build(report, day, period='day', service='', serial='', read=None):
 def menu(day, esc):
     """Links for the navbar CSV dropdown."""
     iso = day.isoformat()
-    items = [('daily', 'ผลตรวจอัตโนมัติรายลูกค้า', ''), ('files', 'รายชื่อไฟล์ที่สำรองเข้า', 'ลำดับ ชื่อ ขนาด เวลา'),
-             ('buckets', 'ไฟล์เข้าต่อ bucket', 'พร้อมย้อนหลัง 7 วัน'), ('customers', 'แฟ้มหลักลูกค้า', 'พร้อมข้อมูลที่สำรอง')]
-    links = ''.join(f'<a href="/export.csv?report={k}&amp;date={iso}" download>{t}<small>{s or "วันที่ " + iso}</small></a>'
+    items = [('daily', 'Customer results', 'ผลตรวจอัตโนมัติรายลูกค้า'), ('files', 'Backup file list', 'รายชื่อไฟล์ ชื่อ ขนาด เวลา'),
+             ('buckets', 'Files per bucket', 'ไฟล์เข้าต่อ bucket ย้อนหลัง 7 วัน'),
+             ('customers', 'Customer master list', 'แฟ้มหลักลูกค้า พร้อมข้อมูลที่สำรอง')]
+    english = {'day': 'daily', 'month': 'monthly', 'year': 'yearly'}
+    links = ''.join(f'<a href="/export.csv?report={k}&amp;date={iso}" download>{t}<small>{s} · {iso}</small></a>'
                     for k, t, s in items)
-    links += ''.join(f'<a href="/export.csv?report=ledger&amp;period={p}&amp;date={iso}" download>รายการที่บันทึก {lbl}'
-                     f'<small>{esc(period_range(day, p)[0])} ถึง {esc(period_range(day, p)[1])}</small></a>'
+    links += ''.join(f'<a href="/export.csv?report=ledger&amp;period={p}&amp;date={iso}" download>Recorded entries ({english.get(p, p)})'
+                     f'<small>รายการที่บันทึก {lbl} · {esc(period_range(day, p)[0])} ถึง {esc(period_range(day, p)[1])}</small></a>'
                      for p, lbl in PERIODS.items())
     return links

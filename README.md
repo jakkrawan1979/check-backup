@@ -4,6 +4,7 @@
 Daily backup-check dashboard. Python standard library only — no Flask, no build step.
 
 ## What changed in this version (ปรับปรุงล่าสุด)
+- **Bilingual menu**: the navigation menu, CSV menu and section headings show English first with Thai underneath.
 - **Test a notification before saving**: Discord and e-mail each have a test button that sends with the typed values
   and stores nothing.
 - **Open the existing customer**: the "already exists" page has a button that shows that row and opens its editor.
